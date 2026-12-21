@@ -276,6 +276,22 @@ getrcnt_hook:
     jr      $ra
     addiu   $sp, $sp, 16
     .end getrcnt_hook
+    .globl pacing_wait_hook
+    .ent pacing_wait_hook
+pacing_wait_hook:                              /* entered by j from the patched loop heads; leaves by jr to the loop exit (g_pacing_exit) */
+    addiu   $sp, $sp, -16
+    sw      $gp, 8($sp)
+    lui     $v1, %hi(guest_host_ctx)
+    lw      $gp, %lo(guest_host_ctx)+4($v1)
+    jal     guest_wait_pacing
+    nop
+    lw      $gp, 8($sp)
+    addiu   $sp, $sp, 16
+    lui     $t0, %hi(g_pacing_exit)
+    lw      $t0, %lo(g_pacing_exit)($t0)
+    jr      $t0
+    nop
+    .end pacing_wait_hook
     .globl resetrcnt_hook
     .ent resetrcnt_hook
 resetrcnt_hook:
@@ -501,11 +517,181 @@ ops_clear_otag_hook:
     .end ops_clear_otag_hook
 
 /* libgpu driver entry hooks (see kernel_traps.c): same frame as the hooks above - guest ABI in, host gp for the C routine, guest ABI out */
+    .macro HOOK_TRACE name                                   /* first two entries of every native hook are logged (flushed) before it runs: names the routine a crash happens in */
+    .comm   \name\()_trace_n, 4, 4
+    lui     $t4, %hi(g_hook_trace_all)
+    lw      $t6, %lo(g_hook_trace_all)($t4)
+    bne     $t6, $zero, .Ltr_go\@
+    nop
+    lui     $t4, %hi(\name\()_trace_n)
+    lw      $t5, %lo(\name\()_trace_n)($t4)
+    sltiu   $t6, $t5, 2
+    beq     $t6, $zero, .Ltr_done\@
+    nop
+    addiu   $t5, $t5, 1
+    sw      $t5, %lo(\name\()_trace_n)($t4)
+.Ltr_go\@:
+    addiu   $sp, $sp, -48
+    sw      $ra, 40($sp)
+    sw      $a0, 0($sp)
+    sw      $a1, 4($sp)
+    sw      $a2, 8($sp)
+    sw      $a3, 12($sp)
+    sw      $t0, 16($sp)
+    sw      $t1, 20($sp)
+    sw      $t2, 24($sp)
+    sw      $t3, 28($sp)
+    .pushsection .rodata
+.Ltr_str\@: .asciz "\name"
+    .popsection
+    move    $a2, $a0
+    move    $a3, $a1
+    lui     $a0, %hi(.Ltr_str\@)
+    addiu   $a0, $a0, %lo(.Ltr_str\@)
+    move    $a1, $ra
+    sw      $gp, 32($sp)                                     /* guest gp in: the C trace routine needs the host gp */
+    lui     $t4, %hi(guest_host_ctx)
+    lw      $gp, %lo(guest_host_ctx)+4($t4)
+    jal     trace_hook_entry
+    nop
+    lw      $gp, 32($sp)
+    lw      $ra, 40($sp)
+    lw      $a0, 0($sp)
+    lw      $a1, 4($sp)
+    lw      $a2, 8($sp)
+    lw      $a3, 12($sp)
+    lw      $t0, 16($sp)
+    lw      $t1, 20($sp)
+    lw      $t2, 24($sp)
+    lw      $t3, 28($sp)
+    addiu   $sp, $sp, 48
+.Ltr_done\@:
+    .endm
+    .macro HOOK_TRACE_EXIT name                              /* with g_hook_trace_all set: log the return value of the native routine */
+    lui     $t4, %hi(g_hook_trace_all)
+    lw      $t6, %lo(g_hook_trace_all)($t4)
+    beq     $t6, $zero, .Ltx_done\@
+    nop
+    addiu   $sp, $sp, -16
+    sw      $v0, 0($sp)
+    sw      $v1, 4($sp)
+    .pushsection .rodata
+.Ltx_str\@: .asciz "\name"
+    .popsection
+    lui     $a0, %hi(.Ltx_str\@)
+    addiu   $a0, $a0, %lo(.Ltx_str\@)
+    jal     trace_hook_exit
+    move    $a1, $v0
+    lw      $v0, 0($sp)
+    lw      $v1, 4($sp)
+    addiu   $sp, $sp, 16
+.Ltx_done\@:
+    .endm
+    .macro HOOK_PROF name                                    /* per-hook profile block \name_prof: [0] calls, [1] us on timed frames, [2] entry stamp, [3] timed calls.
+                                                              * Scratch is $k0/$k1 only (guest user code never uses them): the original library routines may keep live values in t4-t9 */
+    .comm   \name\()_prof, 16, 4
+    lui     $k0, %hi(\name\()_prof)
+    lw      $k1, %lo(\name\()_prof)($k0)
+    addiu   $k1, $k1, 1
+    sw      $k1, %lo(\name\()_prof)($k0)
+    sw      $zero, %lo(\name\()_prof)+8($k0)
+    lui     $k1, %hi(g_perf_timing)
+    lw      $k1, %lo(g_perf_timing)($k1)
+    beq     $k1, $zero, .Lpf_done\@
+    nop
+    addiu   $sp, $sp, -96
+    sw      $ra, 88($sp)
+    sw      $gp, 84($sp)
+    sw      $a0, 0($sp)
+    sw      $a1, 4($sp)
+    sw      $a2, 8($sp)
+    sw      $a3, 12($sp)
+    sw      $t0, 16($sp)
+    sw      $t1, 20($sp)
+    sw      $t2, 24($sp)
+    sw      $t3, 28($sp)
+    sw      $t4, 32($sp)
+    sw      $t5, 36($sp)
+    sw      $t6, 40($sp)
+    sw      $t7, 44($sp)
+    sw      $t8, 48($sp)
+    sw      $t9, 52($sp)
+    lui     $k1, %hi(guest_host_ctx)
+    lw      $gp, %lo(guest_host_ctx)+4($k1)
+    jal     perf_hook_begin
+    addiu   $a0, $k0, %lo(\name\()_prof)
+    lui     $k0, %hi(\name\()_prof)
+    lw      $a0, 0($sp)
+    lw      $a1, 4($sp)
+    lw      $a2, 8($sp)
+    lw      $a3, 12($sp)
+    lw      $t0, 16($sp)
+    lw      $t1, 20($sp)
+    lw      $t2, 24($sp)
+    lw      $t3, 28($sp)
+    lw      $t4, 32($sp)
+    lw      $t5, 36($sp)
+    lw      $t6, 40($sp)
+    lw      $t7, 44($sp)
+    lw      $t8, 48($sp)
+    lw      $t9, 52($sp)
+    lw      $gp, 84($sp)
+    lw      $ra, 88($sp)
+    addiu   $sp, $sp, 96
+.Lpf_done\@:
+    .endm
+    .macro HOOK_PROF_EXIT name                               /* host gp is active here; everything the original routine left alone is preserved (v0, v1, ra, a0-a3, t0-t9) */
+    lui     $k0, %hi(\name\()_prof)
+    lw      $k1, %lo(\name\()_prof)+8($k0)
+    beq     $k1, $zero, .Lpx_done\@
+    addiu   $k0, $k0, %lo(\name\()_prof)
+    addiu   $sp, $sp, -96
+    sw      $v0, 80($sp)
+    sw      $v1, 84($sp)
+    sw      $ra, 88($sp)
+    sw      $a0, 0($sp)
+    sw      $a1, 4($sp)
+    sw      $a2, 8($sp)
+    sw      $a3, 12($sp)
+    sw      $t0, 16($sp)
+    sw      $t1, 20($sp)
+    sw      $t2, 24($sp)
+    sw      $t3, 28($sp)
+    sw      $t4, 32($sp)
+    sw      $t5, 36($sp)
+    sw      $t6, 40($sp)
+    sw      $t7, 44($sp)
+    sw      $t8, 48($sp)
+    sw      $t9, 52($sp)
+    jal     perf_hook_end
+    move    $a0, $k0
+    lw      $v0, 80($sp)
+    lw      $v1, 84($sp)
+    lw      $ra, 88($sp)
+    lw      $a0, 0($sp)
+    lw      $a1, 4($sp)
+    lw      $a2, 8($sp)
+    lw      $a3, 12($sp)
+    lw      $t0, 16($sp)
+    lw      $t1, 20($sp)
+    lw      $t2, 24($sp)
+    lw      $t3, 28($sp)
+    lw      $t4, 32($sp)
+    lw      $t5, 36($sp)
+    lw      $t6, 40($sp)
+    lw      $t7, 44($sp)
+    lw      $t8, 48($sp)
+    lw      $t9, 52($sp)
+    addiu   $sp, $sp, 96
+.Lpx_done\@:
+    .endm
     .macro GUEST_HOOK name, target
     .text
     .globl \name
     .ent \name
 \name:
+    HOOK_TRACE \name
+    HOOK_PROF \name
     addiu   $sp, $sp, -16
     sw      $ra, 12($sp)
     lui     $t0, %hi(g_perf_site)
@@ -515,6 +701,8 @@ ops_clear_otag_hook:
     lw      $gp, %lo(guest_host_ctx)+4($t0)
     jal     \target
     nop
+    HOOK_TRACE_EXIT \name
+    HOOK_PROF_EXIT \name
     lw      $gp, 8($sp)
     lw      $ra, 12($sp)
     jr      $ra
@@ -528,3 +716,87 @@ ops_clear_otag_hook:
     GUEST_HOOK ops_addque_hook, guest_ops_addque
     GUEST_HOOK ops_addque2_hook, guest_ops_addque2
     GUEST_HOOK ops_exeque_hook, guest_ops_exeque
+/* native GTE routines (gte_native.c): same entry wrapper */
+    GUEST_HOOK gte_set_rotation_matrix_hook, gte_native_set_rotation_matrix
+    GUEST_HOOK gte_set_light_matrix_hook, gte_native_set_light_matrix
+    GUEST_HOOK gte_set_color_matrix_hook, gte_native_set_color_matrix
+    GUEST_HOOK gte_set_translation_hook, gte_native_set_translation
+    GUEST_HOOK gte_set_back_color_hook, gte_native_set_back_color
+    GUEST_HOOK gte_mul_rotation_hook, gte_native_mul_rotation_by_current
+    GUEST_HOOK gte_compose_matrix_hook, gte_native_compose_matrix
+    GUEST_HOOK gte_transform_vertex_triples_hook, gte_native_transform_vertex_triples
+    GUEST_HOOK gte_project_fade_by_table_hook, gte_native_project_fade_by_table
+    GUEST_HOOK gte_project_fade_ramp_hook, gte_native_project_fade_ramp
+    GUEST_HOOK gte_light_colors_hook, gte_native_light_colors
+    GUEST_HOOK gte_light_colors_depth_faded_hook, gte_native_light_colors_depth_faded
+    GUEST_HOOK gte_light_colors_keyed_hook, gte_native_light_colors_keyed
+    GUEST_HOOK gte_light_color_triples_hook, gte_native_light_color_triples
+    GUEST_HOOK gte_light_colors_tinted_hook, gte_native_light_colors_tinted
+    GUEST_HOOK gte_box_outside_screen_hook, gte_native_box_outside_screen
+    GUEST_HOOK gte_build_primitives_sorted_hook, gte_native_build_primitives_sorted
+    GUEST_HOOK gte_build_primitives_fixed_slot_hook, gte_native_build_primitives_fixed_slot
+/* native GTE routines taking guest stack arguments 5..8 (at guest sp+16..28): loaded into t0..t3, where the EABI C function expects them */
+    .macro GUEST_HOOK_STACK name, target
+    .text
+    .globl \name
+    .ent \name
+\name:
+    HOOK_TRACE \name
+    HOOK_PROF \name
+    addiu   $sp, $sp, -16
+    sw      $ra, 12($sp)
+    lui     $t4, %hi(g_perf_site)
+    sw      $ra, %lo(g_perf_site)($t4)
+    sw      $gp, 8($sp)
+    lw      $t0, 32($sp)
+    lw      $t1, 36($sp)
+    lw      $t2, 40($sp)
+    lw      $t3, 44($sp)
+    lui     $t4, %hi(guest_host_ctx)
+    lw      $gp, %lo(guest_host_ctx)+4($t4)
+    jal     \target
+    nop
+    HOOK_TRACE_EXIT \name
+    HOOK_PROF_EXIT \name
+    lw      $gp, 8($sp)
+    lw      $ra, 12($sp)
+    jr      $ra
+    addiu   $sp, $sp, 16
+    .end \name
+    .endm
+    GUEST_HOOK gte_transform_packed_vertices_hook, gte_native_transform_packed_vertices
+    GUEST_HOOK gte_cross_product_hook, gte_native_cross_product
+    GUEST_HOOK_STACK gte_project_three_vertices_hook, gte_native_project_three_vertices
+    GUEST_HOOK gte_project_vertex_hook, gte_native_project_vertex
+    GUEST_HOOK gte_rotate_vector_hook, gte_native_rotate_vector
+    GUEST_HOOK gte_rotate_translate_vector_hook, gte_native_rotate_translate_vector
+    GUEST_HOOK gte_depth_cue_color_hook, gte_native_depth_cue_color
+    GUEST_HOOK_STACK gte_depth_cue_color_triple_hook, gte_native_depth_cue_color_triple
+    GUEST_HOOK gte_count_leading_signs_hook, gte_native_count_leading_signs
+    GUEST_HOOK gte_set_far_color_hook, gte_native_set_far_color
+    GUEST_HOOK gte_set_geometry_offset_hook, gte_native_set_geometry_offset
+    GUEST_HOOK gte_set_geometry_screen_hook, gte_native_set_geometry_screen
+    GUEST_HOOK gte_quad_facing_depth_keys_hook, gte_native_quad_facing_depth_keys
+    GUEST_HOOK gte_square_root_seed_hook, gte_native_square_root_seed
+    GUEST_HOOK gte_multiply_matrix_in_place_hook, gte_native_multiply_matrix_in_place
+    GUEST_HOOK gte_rotate_long_vector_hook, gte_native_rotate_long_vector
+    GUEST_HOOK gte_project_triangle_2hi_3lo_3hi_hook, gte_native_project_triangle_visible_2hi_3lo_3hi
+    GUEST_HOOK gte_project_triangle_4hi_5lo_5hi_hook, gte_native_project_triangle_visible_4hi_5lo_5hi
+    GUEST_HOOK gte_project_triangle_2hi_3hi_4hi_hook, gte_native_project_triangle_visible_2hi_3hi_4hi
+    GUEST_HOOK gte_project_triangle_4hi_5hi_6hi_hook, gte_native_project_triangle_visible_4hi_5hi_6hi
+    GUEST_HOOK gte_build_lit_flat_triangle_packet_hook, gte_native_build_lit_flat_triangle_packet
+    GUEST_HOOK gte_build_depth_cued_flat_triangle_packet_hook, gte_native_build_depth_cued_flat_triangle_packet
+    GUEST_HOOK gte_build_lit_flat_textured_triangle_packet_hook, gte_native_build_lit_flat_textured_triangle_packet
+    GUEST_HOOK gte_build_depth_cued_flat_textured_triangle_packet_hook, gte_native_build_depth_cued_flat_textured_triangle_packet
+    GUEST_HOOK gte_build_lit_gouraud_triangle_packet_hook, gte_native_build_lit_gouraud_triangle_packet
+    GUEST_HOOK gte_build_depth_cued_gouraud_triangle_packet_hook, gte_native_build_depth_cued_gouraud_triangle_packet
+    GUEST_HOOK gte_build_lit_gouraud_textured_triangle_packet_hook, gte_native_build_lit_gouraud_textured_triangle_packet
+    GUEST_HOOK gte_build_depth_cued_gouraud_textured_triangle_packet_hook, gte_native_build_depth_cued_gouraud_textured_triangle_packet
+    GUEST_HOOK gte_push_geometry_matrix_hook, gte_native_push_geometry_matrix
+    GUEST_HOOK gte_pop_geometry_matrix_hook, gte_native_pop_geometry_matrix
+    GUEST_HOOK gte_get_color_matrix_and_far_color_hook, gte_native_get_color_matrix_and_far_color
+    GUEST_HOOK gte_init_geometry_engine_hook, gte_native_init_geometry_engine
+    GUEST_HOOK gte_square_root_hook, gte_native_square_root
+    GUEST_HOOK gte_outer_product_12_hook, gte_native_outer_product_12
+    GUEST_HOOK gte_light_color_of_normal_hook, gte_native_light_color_of_normal
+    GUEST_HOOK_STACK gte_light_colors_of_normals_hook, gte_native_light_colors_of_normals

@@ -214,6 +214,7 @@ int hwtrap_install(uint8_t *image, size_t len, uint32_t win_base, uint32_t ram_b
     uint32_t ngs = 0, nnative = 0;
     for (uint32_t b = 0; b < image_gte_site_count; b++) {
         const uint32_t off = image_gte_sites[b];
+        if (off + 4 <= len) { const uint32_t op = *(const uint32_t *)(image + off) >> 26; if (op != 0x12 && op != 0x32 && op != 0x3a) continue; }   /* entry already replaced by a native hook (kernel_traps.c): no longer a cop2 site */
         if (off + 4 <= len) { uint32_t *wp = (uint32_t *)(image + off); const uint32_t nw = gte_native_word(*wp); if (nw || (*wp >> 26 == 0x12 && !(*wp & (1u << 25)) && (((*wp >> 21) & 31) == 0 || ((*wp >> 21) & 31) == 2) && !((*wp >> 16) & 31))) { *wp = nw; nnative++; continue; } }
         gsites[ngs++] = off;
     }
@@ -332,7 +333,7 @@ int hwtrap_hot_sites(char *out, size_t cap, unsigned frames)
     const unsigned fdiv = frames ? frames : 1u;
     int n = 0; out[0] = 0;
     static uint8_t taken[MAX_SITE_COUNTERS]; memset(taken, 0, sizeof taken);
-    for (int rank = 0; rank < 10; rank++) {
+    for (int rank = 0; rank < 48; rank++) {
         uint32_t best = 0, bv = 0;
         for (uint32_t i = 0; i < g_nsites; i++) { const uint32_t d = g_hits[i] - g_hits_snap[i]; if (!taken[i] && d > bv) { bv = d; best = i; } }
         if (!bv) break;

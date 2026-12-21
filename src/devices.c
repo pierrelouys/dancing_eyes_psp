@@ -182,6 +182,24 @@ uint32_t guest_get_rcnt(uint32_t a0)
     perf_leave(perf_prev);
     return v;
 }
+/* The game's frame-pacing loops (guest 0x80010174 and 0x800101c0): `while (!(target < GetRCnt(1))) DrawSync(0);` with target = word at guest 0x802157d4.
+ * DrawSync is a no-op here, so the original only burned the game thread polling.  The loops are replaced at their entry by pacing_wait_hook,
+ * which sleeps until hblank counter 1 passes the target (waking every <= 1 ms to deliver vblank interrupts) and resumes at the loop exit. */
+#define PACING_TARGET 0x802157d4u
+void guest_wait_pacing(void)
+{
+    const int32_t target = *(volatile const int32_t *)loader_guest_to_host(PACING_TARGET);
+    g_perf_site = 0x800101c4u;
+    const int perf_prev = perf_enter(PB_VSYNC);
+    for (;;) {
+        devices_irq_poll();
+        const int32_t cur = (int32_t)((rcnt_raw(1) - g_rcnt_base[1]) & 0xffffu);
+        if (target < cur) break;
+        const uint32_t us = (uint32_t)(((uint64_t)(uint32_t)(target + 1 - cur) * 1000000u) / 15734u);
+        if (us > 600u) sceKernelDelayThread(us > 1200u ? 1000u : us - 200u);
+    }
+    perf_leave(perf_prev);
+}
 uint32_t guest_reset_rcnt(uint32_t a0)
 {
     const unsigned idx = a0 & 0xffffu;

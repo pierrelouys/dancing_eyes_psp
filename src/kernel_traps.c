@@ -14,7 +14,7 @@
 
 #define NOP         0x00000000u
 #define MOVE_V0_0   0x00001025u         /* or    v0, zero, zero   (status reads as 0) */
-extern void critical_enter(void), critical_exit(void), vsync_wait_hook(void), getrcnt_hook(void), resetrcnt_hook(void), lz_decompress_hook(void), load_image_hook(void), store_image_hook(void), clear_image_hook(void), move_image_hook(void), draw_otag_hook(void), draw_env_send_hook(void), ops_gpu_cw_hook(void), ops_send_words_hook(void), ops_start_otag_hook(void), ops_clear_otag_hook(void), ops_get_info_hook(void), ops_get_status_hook(void), ops_reset_hook(void), ops_sync_hook(void), ops_addque_hook(void), ops_addque2_hook(void), ops_exeque_hook(void);          /* guest_call.S: set / clear g_irq_masked */
+extern void pacing_wait_hook(void), critical_enter(void), critical_exit(void), vsync_wait_hook(void), getrcnt_hook(void), resetrcnt_hook(void), lz_decompress_hook(void), load_image_hook(void), store_image_hook(void), clear_image_hook(void), move_image_hook(void), draw_otag_hook(void), draw_env_send_hook(void), ops_gpu_cw_hook(void), ops_send_words_hook(void), ops_start_otag_hook(void), ops_clear_otag_hook(void), ops_get_info_hook(void), ops_get_status_hook(void), ops_reset_hook(void), ops_sync_hook(void), ops_addque_hook(void), ops_addque2_hook(void), ops_exeque_hook(void), gte_set_rotation_matrix_hook(void), gte_set_light_matrix_hook(void), gte_set_color_matrix_hook(void), gte_set_translation_hook(void), gte_set_back_color_hook(void), gte_mul_rotation_hook(void), gte_compose_matrix_hook(void), gte_transform_vertex_triples_hook(void), gte_project_fade_by_table_hook(void), gte_project_fade_ramp_hook(void), gte_transform_packed_vertices_hook(void), gte_cross_product_hook(void), gte_project_three_vertices_hook(void), gte_project_vertex_hook(void), gte_rotate_vector_hook(void), gte_rotate_translate_vector_hook(void), gte_depth_cue_color_hook(void), gte_depth_cue_color_triple_hook(void), gte_count_leading_signs_hook(void), gte_set_far_color_hook(void), gte_set_geometry_offset_hook(void), gte_set_geometry_screen_hook(void), gte_build_primitives_sorted_hook(void), gte_build_primitives_fixed_slot_hook(void), gte_box_outside_screen_hook(void), gte_light_colors_hook(void), gte_light_colors_depth_faded_hook(void), gte_light_colors_keyed_hook(void), gte_light_color_triples_hook(void), gte_light_colors_tinted_hook(void), gte_quad_facing_depth_keys_hook(void), gte_square_root_seed_hook(void), gte_multiply_matrix_in_place_hook(void), gte_rotate_long_vector_hook(void), gte_project_triangle_2hi_3lo_3hi_hook(void), gte_project_triangle_4hi_5lo_5hi_hook(void), gte_project_triangle_2hi_3hi_4hi_hook(void), gte_project_triangle_4hi_5hi_6hi_hook(void), gte_build_lit_flat_triangle_packet_hook(void), gte_build_depth_cued_flat_triangle_packet_hook(void), gte_build_lit_flat_textured_triangle_packet_hook(void), gte_build_depth_cued_flat_textured_triangle_packet_hook(void), gte_build_lit_gouraud_triangle_packet_hook(void), gte_build_depth_cued_gouraud_triangle_packet_hook(void), gte_build_lit_gouraud_textured_triangle_packet_hook(void), gte_build_depth_cued_gouraud_textured_triangle_packet_hook(void), gte_push_geometry_matrix_hook(void), gte_pop_geometry_matrix_hook(void), gte_get_color_matrix_and_far_color_hook(void), gte_init_geometry_engine_hook(void), gte_square_root_hook(void), gte_outer_product_12_hook(void), gte_light_color_of_normal_hook(void), gte_light_colors_of_normals_hook(void);          /* guest_call.S: set / clear g_irq_masked */
 #define JAL_HOST(f) (0x0c000000u | ((((uint32_t)(uintptr_t)(f)) >> 2) & 0x03ffffffu))
 #define J_HOST(f)   (0x08000000u | ((((uint32_t)(uintptr_t)(f)) >> 2) & 0x03ffffffu))
 static struct { uint32_t guest, was, now; } patches[] = {
@@ -74,6 +74,109 @@ static int driver_entries_install(uint8_t *image, size_t len)
     return 0;
 }
 
+/* game routines that used the GTE, replaced at their ENTRY by native C (gte_native.c).  `was` = the routine's first word, checked before patching;
+ * the second word (a GTE-free instruction in all of these) becomes the delay-slot nop. */
+static struct { uint32_t guest, was; void (*hook)(void); const char *what; } const native_entries[] = {
+    { 0x80073af8u, 0x8c880000u, gte_set_rotation_matrix_hook, "SetRotMatrix" },
+    { 0x80073b28u, 0x8c880000u, gte_set_light_matrix_hook,    "SetLightMatrix" },
+    { 0x80073b58u, 0x8c880000u, gte_set_color_matrix_hook,    "SetColorMatrix" },
+    { 0x80073b88u, 0x8c880014u, gte_set_translation_hook,     "SetTransMatrix" },
+    { 0x80074e00u, 0x00042100u, gte_set_back_color_hook,      "SetBackColor" },
+    { 0x8007315cu, 0x94880000u, gte_mul_rotation_hook,        "MulRotMatrix" },
+    { 0x80072ef0u, 0x8c880000u, gte_compose_matrix_hook,      "CompMatrix" },
+    { 0x80067800u, 0x18c0001au, gte_transform_vertex_triples_hook, "TransformVertexTriples" },
+    { 0x80067874u, 0x18c00027u, gte_project_fade_by_table_hook, "ProjectFadeByTable" },
+    { 0x80067a98u, 0x3c068022u, gte_light_colors_hook, "LightColors" },
+    { 0x80067ae0u, 0x18a00026u, gte_light_colors_depth_faded_hook, "LightColorsDepthFaded" },
+    { 0x80067c1cu, 0x3c088022u, gte_light_colors_keyed_hook, "LightColorsKeyed" },
+    { 0x80067ca4u, 0x3c078022u, gte_light_color_triples_hook, "LightColorTriples" },
+    { 0x80067d14u, 0x3c078022u, gte_light_colors_tinted_hook, "LightColorsTinted" },
+    { 0x800675c0u, 0xc8800000u, gte_box_outside_screen_hook, "BoxOutsideScreen" },
+    { 0x80067e2cu, 0x2092007cu, gte_build_primitives_sorted_hook, "BuildModelPrimitivesSorted" },
+    { 0x800688b4u, 0x2092007cu, gte_build_primitives_fixed_slot_hook, "BuildModelPrimitivesFixedSlot" },
+    { 0x800679c4u, 0x18c00032u, gte_transform_packed_vertices_hook, "TransformPackedVertices" },
+    { 0x80074cf4u, 0x484d0000u, gte_cross_product_hook, "CrossProduct" },
+    { 0x800748acu, 0xc8800000u, gte_project_three_vertices_hook, "ProjectThreeVertices" },
+    { 0x80074880u, 0xc8800000u, gte_project_vertex_hook, "ProjectVertex" },
+    { 0x80073650u, 0x8c880000u, gte_rotate_vector_hook, "RotateVector" },
+    { 0x80074900u, 0xc8800000u, gte_rotate_translate_vector_hook, "RotateTranslateVector" },
+    { 0x800749c4u, 0xc8860000u, gte_depth_cue_color_hook, "DepthCueColor" },
+    { 0x800749e0u, 0xc8940000u, gte_depth_cue_color_triple_hook, "DepthCueColorTriple" },
+    { 0x80074d4cu, 0x4884f000u, gte_count_leading_signs_hook, "CountLeadingSigns" },
+    { 0x80074e20u, 0x00042100u, gte_set_far_color_hook, "SetFarColor" },
+    { 0x80074eb4u, 0x00042400u, gte_set_geometry_offset_hook, "SetGeometryOffset" },
+    { 0x80074eccu, 0x48c4d000u, gte_set_geometry_screen_hook, "SetGeometryScreen" },
+    { 0x8006791cu, 0x18c00027u, gte_project_fade_ramp_hook,   "ProjectFadeRamp" },
+    { 0x80067274u, 0x3c01fc00u, gte_quad_facing_depth_keys_hook, "QuadFacingDepthKeys" },
+    { 0x800755a0u, 0x4884f000u, gte_square_root_seed_hook, "SquareRootSeed" },
+    { 0x80073240u, 0x8c880000u, gte_multiply_matrix_in_place_hook, "MultiplyMatrixInPlace" },
+    { 0x800736fcu, 0x8c880000u, gte_rotate_long_vector_hook, "RotateLongVector" },
+    { 0x80076754u, 0x8cab0008u, gte_project_triangle_2hi_3lo_3hi_hook, "ProjectTriangleVisible2Hi3Lo3Hi" },
+    { 0x80076870u, 0x94ab0012u, gte_project_triangle_4hi_5lo_5hi_hook, "ProjectTriangleVisible4Hi5Lo5Hi" },
+    { 0x80076974u, 0x8cab0008u, gte_project_triangle_2hi_3hi_4hi_hook, "ProjectTriangleVisible2Hi3Hi4Hi" },
+    { 0x80076a94u, 0x8cab0010u, gte_project_triangle_4hi_5hi_6hi_hook, "ProjectTriangleVisible4Hi5Hi6Hi" },
+    { 0x80076bb4u, 0x3c18802eu, gte_build_lit_flat_triangle_packet_hook, "BuildLitFlatTrianglePacket" },
+    { 0x80077080u, 0x3c18802eu, gte_build_depth_cued_flat_triangle_packet_hook, "BuildDepthCuedFlatTrianglePacket" },
+    { 0x80076cb0u, 0x3c18802eu, gte_build_lit_flat_textured_triangle_packet_hook, "BuildLitFlatTexturedTrianglePacket" },
+    { 0x80077174u, 0x3c18802eu, gte_build_depth_cued_flat_textured_triangle_packet_hook, "BuildDepthCuedFlatTexturedTrianglePacket" },
+    { 0x80076dd0u, 0x3c18802eu, gte_build_lit_gouraud_triangle_packet_hook, "BuildLitGouraudTrianglePacket" },
+    { 0x80077294u, 0x3c18802eu, gte_build_depth_cued_gouraud_triangle_packet_hook, "BuildDepthCuedGouraudTrianglePacket" },
+    { 0x80076f1cu, 0x3c18802eu, gte_build_lit_gouraud_textured_triangle_packet_hook, "BuildLitGouraudTexturedTrianglePacket" },
+    { 0x800773d4u, 0x3c18802eu, gte_build_depth_cued_gouraud_textured_triangle_packet_hook, "BuildDepthCuedGouraudTexturedTrianglePacket" },
+    { 0x80073ba8u, 0x3c0e800bu, gte_push_geometry_matrix_hook, "PushGeometryMatrix" },
+    { 0x80073c48u, 0x3c0e800bu, gte_pop_geometry_matrix_hook, "PopGeometryMatrix" },
+    { 0x80073d78u, 0x48488000u, gte_get_color_matrix_and_far_color_hook, "GetColorMatrixAndFarColor" },
+    { 0x80075010u, 0x00000000u, gte_init_geometry_engine_hook, "InitGeometryEngine" },
+    { 0x80075488u, 0x4884f000u, gte_square_root_hook, "SquareRoot" },
+    { 0x80074c9cu, 0x484d0000u, gte_outer_product_12_hook, "OuterProduct12" },
+    { 0x80074b54u, 0xc8800000u, gte_light_color_of_normal_hook, "LightColorOfNormal" },
+    { 0x80074b74u, 0xc8800000u, gte_light_colors_of_normals_hook, "LightColorsOfNormals" },
+};
+static int native_entries_install(uint8_t *image, size_t len)
+{
+    for (unsigned i = 0; i < sizeof native_entries / sizeof native_entries[0]; i++) {
+        const uint32_t off = native_entries[i].guest - 0x80008000u;
+        if (off + 8 > len) return -5;
+        uint32_t *w = (uint32_t *)(image + off);
+        const uint32_t was = native_entries[i].was;
+        /* a `lui` at the entry is a data-pointer site: load-time relocation already rewrote its 16-bit immediate, so only opcode + register must match */
+        if (w[0] != was && !((was >> 26) == 0x0fu && (w[0] & 0xffff0000u) == (was & 0xffff0000u))) { de_log("[traps] native entry %08x (%s) holds %08x, expected %08x", native_entries[i].guest, native_entries[i].what, w[0], native_entries[i].was); return -6; }
+        w[0] = J_HOST(native_entries[i].hook); w[1] = NOP;
+        de_log("[traps] GTE %s %08x -> native", native_entries[i].what, native_entries[i].guest);
+    }
+    return 0;
+}
+
+/* frame-pacing loops (see devices.c guest_wait_pacing): heads at 0x80010174 / 0x800101c0 (lui a0,0xf200), each followed by jal GetRCnt (its target
+ * is load-time relocated, so only the opcode is checked).  Head -> j pacing_wait_hook, jal -> nop; both loops exit to 0x800101f4. */
+uint32_t g_pacing_exit;
+static int pacing_install(uint8_t *image, size_t len)
+{
+    static const uint32_t heads[2] = { 0x80010174u, 0x800101c0u };
+    if (0x800101f8u - 0x80008000u > len) return -8;
+    for (int i = 0; i < 2; i++) {
+        uint32_t *w = (uint32_t *)(image + (heads[i] - 0x80008000u));
+        if ((w[0] >> 16) != 0x3c04u || (w[1] >> 26) != 3u || (w[1] & 0xffff0000u) == 0xffff0000u) { de_log("[traps] pacing loop %08x holds %08x %08x: unexpected", heads[i], w[0], w[1]); return -9; }
+        w[0] = J_HOST(pacing_wait_hook); w[1] = NOP;
+        de_log("[traps] frame-pacing loop %08x -> native wait", heads[i]);
+    }
+    g_pacing_exit = (uint32_t)(uintptr_t)(image + (0x800101f4u - 0x80008000u));
+    return 0;
+}
+
+/* Japan-only NOTICE screen: boot code at 0x800698a8 calls ShowNoticeScreen (0x8006c490, 360 frames of "THIS GAME IS FOR USE EXCLUSIVELY IN JAPAN").
+ * The call site (jal, target load-time relocated: only the opcode is checked) becomes a nop so boot goes straight on to the title sequence. */
+static int notice_skip_install(uint8_t *image, size_t len)
+{
+    const uint32_t site = 0x800698a8u;
+    if (site - 0x80008000u + 8 > len) return -10;
+    uint32_t *w = (uint32_t *)(image + (site - 0x80008000u));
+    if ((w[0] >> 26) != 3u || w[1] != NOP) { de_log("[traps] notice call %08x holds %08x %08x: unexpected", site, w[0], w[1]); return -11; }
+    w[0] = NOP;
+    de_log("[traps] Japan-only notice screen call %08x removed", site);
+    return 0;
+}
+
 int kernel_traps_install(uint8_t *image, size_t len)
 {
     patches[2].now = J_HOST(critical_enter); patches[4].now = J_HOST(vsync_wait_hook); patches[5].now = J_HOST(critical_exit);
@@ -86,5 +189,10 @@ int kernel_traps_install(uint8_t *image, size_t len)
         de_log("[traps] guest %08x: %08x -> %08x", (unsigned)patches[i].guest, (unsigned)*w, (unsigned)patches[i].now);
         *w = patches[i].now;
     }
-    return driver_entries_install(image, len);
+    const int d = driver_entries_install(image, len);
+    if (d) return d;
+    const int pc = pacing_install(image, len);
+    if (pc) return pc;
+    const int ns = notice_skip_install(image, len);
+    return ns ? ns : native_entries_install(image, len);
 }

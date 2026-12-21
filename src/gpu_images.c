@@ -34,6 +34,7 @@ void *gpu_partition_alloc(const char *name, uint32_t bytes)
 }
 
 int images_init(void) { return 0; }
+uint32_t images_epoch(void) { return g_epoch; }
 void images_new_frame(void)
 {
     g_frame++;

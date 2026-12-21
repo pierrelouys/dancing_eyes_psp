@@ -10,6 +10,7 @@ void *gpu_partition_alloc(const char *name, uint32_t bytes);     /* 64-byte alig
 /* ---- gpu_images.c : native image store (no VRAM mirror). Positions are console VRAM halfword coordinates (1024x1024) ---- */
 int      images_init(void);
 void     images_new_frame(void);
+uint32_t images_epoch(void);                                  /* bumps whenever any image is added or replaced */
 int      image_find(int hx, int hy);                                  /* newest image under a halfword position, -1 = none */
 void     vram_store_block(int x, int y, int w, int h, uint16_t *dst);       /* whole-rect download (guest StoreImage) */
 int      vram_load_block(int x, int y, int w, int h, const uint16_t *src);   /* whole-rect upload (guest LoadImage) */

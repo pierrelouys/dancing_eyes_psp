@@ -48,6 +48,9 @@ void perf_clut_note(uint32_t entries, uint32_t us);   /* one palette row convert
 void perf_ge_batch(const PerfGeBatch *b);
 
 #define PERF_SAMPLE_EVERY 8                   /* one timed frame in this many */
+typedef struct { const char *name; uint32_t *prof; } PerfHookRow;     /* prof: [0] calls, [1] us on timed frames, [2] entry stamp, [3] timed calls */
+extern const PerfHookRow g_perf_hook_rows[]; extern const unsigned g_perf_hook_row_count;
+void perf_hook_begin(uint32_t *prof); void perf_hook_end(uint32_t *prof);
 extern int      g_perf_timing;                /* 1 while a timed frame is running */
 extern uint32_t g_perf_ent[PB_COUNT], g_perf_cnt[4];
 int  perf_enter_timed(PerfBucket b);

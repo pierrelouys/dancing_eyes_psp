@@ -88,6 +88,45 @@ static void caller_add(int64_t ns)
         if (g_caller[i].site == key || !g_caller[i].site) { g_caller[i].site = key; g_caller[i].n++; g_caller[i].ns += ns; return; }
     }
 }
+/* ---- per-task cost: the game's task loop (guest 0x800126cc) stores the task object at 0x802157f0 and its handler at 0x802157f4 right before it calls the
+ * handler, so at ANY instant those two words say which task is running.  Every timed interval (all buckets: guest, hw, bios, ge ...) is charged to that
+ * handler: that is the cost-center table.  The same intervals, cut at each load-meter call, give the task ORDER and per-task microseconds of one frame. */
+#define H_N 256
+typedef struct { uint32_t key, obj, calls; int64_t ns[PB_COUNT]; } HandlerCost;
+static HandlerCost g_h[H_N];
+static const volatile uint32_t *g_task_h, *g_task_obj;
+static HandlerCost *h_find(uint32_t key)
+{
+    uint32_t i = (key >> 2) * 2654435761u >> 24;
+    for (int k = 0; k < 32; k++, i = (i + 1) & (H_N - 1)) {
+        if (g_h[i].key == key) return &g_h[i];
+        if (!g_h[i].key) { g_h[i].key = key; return &g_h[i]; }
+    }
+    return &g_h[H_N - 1];
+}
+#define SEQ_N 192
+static struct { uint32_t h, obj; int32_t us; } g_seq[SEQ_N]; static unsigned g_seq_n; static int64_t g_seg_ns;
+static uint32_t task_guest(uint32_t v) { return (v >= 0x80000000u && v < 0x80000000u + GUEST_RAM_SIZE) ? v : site_to_guest(v); }
+static int task_rgb(uint32_t obj, uint32_t *rgb)                 /* the task object's meter colour bytes at +32..34 */
+{
+    const GuestMap *m = loader_map(); if (!m) return 0;
+    uint32_t o = obj;
+    if (o >= 0x80000000u && o < 0x80000000u + GUEST_RAM_SIZE) o = (uint32_t)(uintptr_t)m->ram + (o - 0x80000000u);
+    if (o - (uint32_t)(uintptr_t)m->ram >= GUEST_RAM_SIZE - 40u) return 0;
+    const volatile uint8_t *p = (const volatile uint8_t *)(uintptr_t)o;
+    *rgb = ((uint32_t)p[32] << 16) | ((uint32_t)p[33] << 8) | p[34]; return 1;
+}
+/* ---- every-frame timing (one clock read per presented frame): histogram + the last 32 frame times ---- */
+static uint64_t g_fh_last; static uint32_t g_fh_n, g_fh_max, g_fh_min = 0xffffffffu, g_fh_hist[8], g_fh_ring[32], g_fh_ri; static uint64_t g_fh_sum;
+static void frame_time_note(uint64_t now)
+{
+    if (g_fh_last && now - g_fh_last < 5000000u) {
+        const uint32_t us = (uint32_t)(now - g_fh_last), b = us / 16667u;
+        g_fh_hist[b > 7 ? 7 : b]++; g_fh_n++; g_fh_sum += us; if (us > g_fh_max) g_fh_max = us; if (us < g_fh_min) g_fh_min = us;
+        g_fh_ring[g_fh_ri++ & 31] = us;
+    }
+    g_fh_last = now;
+}
 static int phase_cmp(const void *a, const void *b) { const int64_t d = ((const typeof(g_phase[0]) *)b)->ns - ((const typeof(g_phase[0]) *)a)->ns; return d > 0 ? 1 : d < 0 ? -1 : 0; }
 static int cat_cmp(const void *a, const void *b) { const int64_t d = (int64_t)((const GeCat *)b)->us - (int64_t)((const GeCat *)a)->us; return d > 0 ? 1 : d < 0 ? -1 : 0; }
 
@@ -111,6 +150,7 @@ void perf_start(int game_thread_id)
     for (int i = 0; i < 2000; i++) (void)now_us();
     g_read_cost_ns = (int64_t)(((now_us() - c0) * 1000u) / 2000u);
     g_meter_site = loader_guest_to_host(0x80065e68u); g_meter_col = (const volatile uint8_t *)loader_guest_to_host(0x800c94f4u);
+    g_task_h = (const volatile uint32_t *)loader_guest_to_host(0x802157f4u); g_task_obj = (const volatile uint32_t *)loader_guest_to_host(0x802157f0u);
     g_t_begin = g_t_report = now_us();
     memcpy(g_ent_snap, g_perf_ent, sizeof g_ent_snap); memcpy(g_cnt_snap, g_perf_cnt, sizeof g_cnt_snap);
     g_frames_snap = g_frames; g_run_snap = 0; g_on = 1;
@@ -124,11 +164,22 @@ static inline void charge(uint64_t now)
 {
     const int64_t ns = (int64_t)(now - g_last) * 1000 - g_read_cost_ns;
     g_acc[g_cur] += ns; g_last = now; g_tswitches++;
-    if (g_cur == PB_GUEST) { const uint32_t st = g_perf_site ? g_perf_site : 1u; hot_add(st, ns); if (st == g_meter_site) { phase_add(ns); caller_add(ns); } }   /* site 1 = the enter did not say where it came from (bios/irq/vsync/..): shown as 'unattrib', never charged to a stale site */
+    const uint32_t st = g_perf_site ? g_perf_site : 1u;                            /* site 1 = the enter did not say where it came from (perf_enter_timed tags it 0x100+bucket) */
+    if (g_cur == PB_GUEST) { hot_add(st, ns); if (st == g_meter_site) { phase_add(ns); caller_add(ns); } }
+    if (g_task_h) {                                                                 /* cost center = the task handler running right now (all buckets) */
+        HandlerCost *h = h_find(*g_task_h ? *g_task_h : 0xfffffffeu); h->ns[g_cur] += ns; h->obj = *g_task_obj;
+        g_seg_ns += ns;
+        if (g_cur == PB_GUEST && st == g_meter_site) {                              /* a task boundary: the task that just ended is the one still in the words */
+            h->calls++;
+            if (g_seq_n < SEQ_N) { g_seq[g_seq_n].h = *g_task_h; g_seq[g_seq_n].obj = *g_task_obj; g_seq[g_seq_n].us = (int32_t)(g_seg_ns / 1000); g_seq_n++; }
+            g_seg_ns = 0;
+        }
+    }
 }
 
 int perf_enter_timed(PerfBucket b)
 {
+    if (!g_perf_site) g_perf_site = 0x100u + (uint32_t)b;                          /* an enter that said nothing: tag it with its bucket so the table can tell bios/irq/vsync/.. apart */
     charge(now_us());
     g_perf_site = 0;                                  /* the site belonged to this enter only: a later enter that sets none must not inherit it */
     const int prev = g_cur; g_cur = (int)b; return prev;
@@ -145,11 +196,14 @@ void perf_frame(void)
     g_frames++;
     if (!g_on) return;
     const uint64_t now = now_us();
-    if (g_perf_timing) { charge(now); g_perf_timing = 0; g_tframes++; g_twall_us += now - g_tstart; }
+    frame_time_note(now);
+    if (g_perf_timing) { charge(now);
+        if (g_task_h && g_seq_n < SEQ_N) { g_seq[g_seq_n].h = 0xffffffffu; g_seq[g_seq_n].obj = 0; g_seq[g_seq_n].us = (int32_t)(g_seg_ns / 1000); g_seq_n++; }   /* tail: everything after the last task of the frame */
+        g_perf_timing = 0; g_tframes++; g_twall_us += now - g_tstart; }
     if (now - g_t_report >= 1000000u) report(now);
     g_perf_geprobe = (g_frames % PERF_SAMPLE_EVERY == PERF_SAMPLE_EVERY / 2);
     if (g_perf_geprobe) g_ge_probe_frames++;
-    if (g_frames % PERF_SAMPLE_EVERY == 0) { g_cur = PB_GUEST; g_last = g_tstart = now_us(); g_perf_timing = 1; }
+    if (g_frames % PERF_SAMPLE_EVERY == 0) { g_cur = PB_GUEST; g_last = g_tstart = now_us(); g_perf_timing = 1; g_seq_n = 0; g_seg_ns = 0; }
 }
 
 static struct { uint32_t rows, entries, us, max_us; } g_clut;
@@ -162,7 +216,9 @@ static void report_detail(unsigned fdiv)
     if (g_tframes) {
         qsort(g_hot, HOT_N, sizeof(Hot), hot_cmp);
         n = snprintf(b, sizeof b, "[PERF-GUEST] ms/frame by next trap/call site (timed %u frames):", (unsigned)g_tframes);
-        for (int i = 0; i < 10 && g_hot[i].ns > 0; i++) n += snprintf(b + n, sizeof b - n, " %08x=%.2f(x%u)", (unsigned)site_to_guest(g_hot[i].site), (double)g_hot[i].ns / 1e6 / g_tframes, (unsigned)(g_hot[i].n / g_tframes));
+        for (int i = 0; i < 16 && g_hot[i].ns > 0; i++) { char tmp[24]; const uint32_t s = g_hot[i].site;
+            if (s >= 0x100u && s < 0x100u + PB_COUNT) snprintf(tmp, sizeof tmp, "enter:%s", k_name[s - 0x100u]); else if (s == 1u) snprintf(tmp, sizeof tmp, "enter:?"); else snprintf(tmp, sizeof tmp, "%08x", (unsigned)site_to_guest(s));
+            n += snprintf(b + n, sizeof b - n, " %s=%.2f(x%u)", tmp, (double)g_hot[i].ns / 1e6 / g_tframes, (unsigned)(g_hot[i].n / g_tframes)); }
         de_log("%s", b);
         memset(g_hot, 0, sizeof g_hot);
         qsort(g_phase, PH_N, sizeof g_phase[0], phase_cmp);
@@ -175,6 +231,25 @@ static void report_detail(unsigned fdiv)
         for (int i = 0; i < 12 && g_caller[i].ns > 0; i++) n += snprintf(b + n, sizeof b - n, " %08x=%.2f(x%u)", (unsigned)site_to_guest(g_caller[i].site), (double)g_caller[i].ns / 1e6 / g_tframes, (unsigned)(g_caller[i].n / g_tframes));
         de_log("%s", b);
         memset(g_caller, 0, sizeof g_caller);
+        /* per-task cost centers: ms per timed frame, split by bucket; calls = task runs per frame */
+        { int idx[H_N], ni = 0; for (int i = 0; i < H_N; i++) if (g_h[i].key) idx[ni++] = i;
+          for (int a = 0; a < ni; a++) for (int z = a + 1; z < ni; z++) { int64_t ta = 0, tz = 0; for (int k = 0; k < PB_COUNT; k++) { ta += g_h[idx[a]].ns[k]; tz += g_h[idx[z]].ns[k]; } if (tz > ta) { int t = idx[a]; idx[a] = idx[z]; idx[z] = t; } }
+          int64_t all = 0; for (int i = 0; i < ni; i++) for (int k = 0; k < PB_COUNT; k++) all += g_h[idx[i]].ns[k];
+          de_log("[PROF-TASK] cost centers by task handler (guest addr of the function the task loop calls), ms per timed frame; %d handlers, %.2f ms total over %u timed frames", ni, (double)all / 1e6 / g_tframes, (unsigned)g_tframes);
+          for (int i = 0; i < ni && i < 40; i++) { const HandlerCost *h = &g_h[idx[i]]; int64_t tot = 0; for (int k = 0; k < PB_COUNT; k++) tot += h->ns[k];
+              if (tot <= 0) break;
+              uint32_t rgb = 0; const int hr = task_rgb(h->obj, &rgb); char col[12]; if (hr) snprintf(col, sizeof col, "%06x", (unsigned)rgb); else strcpy(col, "?");
+              n = snprintf(b, sizeof b, "[PROF-TASK] h=%08x obj=%08x rgb=%s runs/frame=%.1f total=%.3f ms |", (unsigned)task_guest(h->key), (unsigned)task_guest(h->obj), col, (double)h->calls / g_tframes, (double)tot / 1e6 / g_tframes);
+              for (int k = 0; k < PB_COUNT; k++) if (h->ns[k] > 20000 * (int64_t)g_tframes) n += snprintf(b + n, sizeof b - n, " %s=%.3f", k_name[k], (double)h->ns[k] / 1e6 / g_tframes);
+              de_log("%s", b); }
+          memset(g_h, 0, sizeof g_h); }
+        /* one timed frame in task order: handler=microseconds (all buckets) from the previous task boundary; tail = after the last task */
+        if (g_seq_n) { int64_t tot = 0; for (unsigned i = 0; i < g_seq_n; i++) tot += g_seq[i].us;
+          de_log("[PROF-SEQ] last timed frame: %u task boundaries, %.2f ms accounted (handler=us; obj rgb; 'tail'=after the last task)", g_seq_n, (double)tot / 1000.0);
+          n = 0; for (unsigned i = 0; i < g_seq_n; i++) { uint32_t rgb = 0; const int hr = g_seq[i].obj && task_rgb(g_seq[i].obj, &rgb);
+              if (g_seq[i].h == 0xffffffffu) n += snprintf(b + n, sizeof b - n, " tail=%d", (int)g_seq[i].us);
+              else n += snprintf(b + n, sizeof b - n, " %08x=%d%s%06x", (unsigned)task_guest(g_seq[i].h), (int)g_seq[i].us, hr ? "/" : "", hr ? (unsigned)rgb : 0u);
+              if (n > 480 || i + 1 == g_seq_n) { de_log("[PROF-SEQ]%s", b); n = 0; } } }
     }
     if (g_clut.rows) { de_log("[PERF-CLUT] palette rows made opaque in place: %u rows, %u entries, %u us total (%.1f us/row avg, %u us max, %.3f ms/frame)", (unsigned)g_clut.rows, (unsigned)g_clut.entries, (unsigned)g_clut.us, (double)g_clut.us / g_clut.rows, (unsigned)g_clut.max_us, (double)g_clut.us / 1000.0 / fdiv); memset(&g_clut, 0, sizeof g_clut); }
     /* GE: why batches were cut, per frame */
@@ -195,6 +270,27 @@ static void report_detail(unsigned fdiv)
         de_log("%s", b);
         memset(g_gecat, 0, sizeof g_gecat); g_gecats = 0; memset(g_worst, 0, sizeof g_worst); g_ge_batches = 0; g_ge_us_min = 0xffffffffu; g_ge_probe_frames = 0;
     }
+}
+
+void perf_hook_begin(uint32_t *prof) { prof[2] = sceKernelGetSystemTimeLow() | 1u; }
+void perf_hook_end(uint32_t *prof) { prof[1] += (sceKernelGetSystemTimeLow() | 1u) - prof[2]; prof[3]++; prof[2] = 0; }
+static uint32_t g_hook_calls_snap[160], g_hook_us_snap[160], g_hook_tc_snap[160];
+static void report_hooks(unsigned fdiv)          /* native hooks: calls/frame, and ms per timed frame (each timed call includes ~2 clock reads of overhead) */
+{
+    unsigned idx[160], cnt = 0; double ms[160], cpf[160], uspc[160];
+    const unsigned rows = g_perf_hook_row_count < 160 ? g_perf_hook_row_count : 160;
+    for (unsigned i = 0; i < rows; i++) {
+        const uint32_t *p = g_perf_hook_rows[i].prof;
+        const uint32_t dc = p[0] - g_hook_calls_snap[i], du = p[1] - g_hook_us_snap[i], dt = p[3] - g_hook_tc_snap[i];
+        g_hook_calls_snap[i] = p[0]; g_hook_us_snap[i] = p[1]; g_hook_tc_snap[i] = p[3];
+        if (!dc) continue;
+        cpf[i] = (double)dc / fdiv; uspc[i] = dt ? (double)du / dt : 0.0; ms[i] = (dt && g_tframes) ? (double)du / 1000.0 / g_tframes : 0.0;
+        idx[cnt++] = i;
+    }
+    for (unsigned a = 1; a < cnt; a++) { unsigned k = idx[a], b = a; while (b && ms[idx[b - 1]] < ms[k]) { idx[b] = idx[b - 1]; b--; } idx[b] = k; }
+    char b[1400]; int n = snprintf(b, sizeof b, "[PERF-HOOK] native hooks, ms per timed frame (calls/frame, us/call incl. ~2.4us timing overhead):");
+    for (unsigned a = 0; a < cnt && a < 14; a++) { const unsigned i = idx[a]; n += snprintf(b + n, sizeof b - n, " %s=%.2f(%.0f,%.1f)", g_perf_hook_rows[i].name, ms[i], cpf[i], uspc[i]); }
+    if (cnt) de_log("%s", b);
 }
 
 static void report(uint64_t now)
@@ -219,7 +315,12 @@ static void report(uint64_t now)
     n += snprintf(b + n, sizeof b - n, " | frames=%u | free=%u KiB", frames, (unsigned)sceKernelTotalFreeMemSize() / 1024u);
     de_log("%s", b);
     report_detail(fdiv);
-    { char hot[420]; if (hwtrap_hot_sites(hot, sizeof hot, fdiv) > 0) de_log("[PERF] hot trapped sites (guest pc, kind+reg, entries/frame):%s", hot); }
+    report_hooks(fdiv);
+    { char hot[1900]; if (hwtrap_hot_sites(hot, sizeof hot, fdiv) > 0) { const char *p = hot; while (*p) { char ln[420]; size_t k = 0, last = 0; while (p[k] && k < 360) { if (p[k] == ' ' && k) last = k; k++; } if (p[k]) k = last ? last : k; memcpy(ln, p, k); ln[k] = 0; de_log("[PERF] hot trapped sites (guest pc, kind+reg, entries/frame):%s", ln); p += k; } } }
+    if (g_fh_n) { char t[300]; int m = 0; for (unsigned i = 0; i < 32 && i < g_fh_n; i++) m += snprintf(t + m, sizeof t - m, " %.1f", g_fh_ring[(g_fh_ri - 1u - i) & 31] / 1000.0);
+        de_log("[PERF-FRAMES] n=%u avg=%.1f min=%.1f max=%.1f ms (all frames, incl. timed ones) | hist by 16.7ms vblanks (<=1,2,3,4,5,6,7,8+): %u %u %u %u %u %u %u %u | newest first:%s", (unsigned)g_fh_n, g_fh_sum / 1000.0 / g_fh_n, g_fh_min / 1000.0, g_fh_max / 1000.0,
+               (unsigned)g_fh_hist[0], (unsigned)g_fh_hist[1], (unsigned)g_fh_hist[2], (unsigned)g_fh_hist[3], (unsigned)g_fh_hist[4], (unsigned)g_fh_hist[5], (unsigned)g_fh_hist[6], (unsigned)g_fh_hist[7], t);
+        g_fh_n = 0; g_fh_sum = 0; g_fh_max = 0; g_fh_min = 0xffffffffu; memset(g_fh_hist, 0, sizeof g_fh_hist); }
 
     if (g_tframes) { memset(g_acc, 0, sizeof g_acc); g_tswitches = 0; g_twall_us = 0; g_tframes = 0; }
     memcpy(g_ent_snap, g_perf_ent, sizeof g_ent_snap); memcpy(g_cnt_snap, g_perf_cnt, sizeof g_cnt_snap);

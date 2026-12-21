@@ -8,6 +8,7 @@
 #include <pspkernel.h>
 #include <pspgu.h>
 #include <pspdisplay.h>
+#include <pspge.h>
 #include <malloc.h>
 #include <string.h>
 
@@ -31,7 +32,13 @@ static struct { int x0, y0, x1, y1, offx, offy, w, h; } R = { 0, 0, 639, 239, 0,
 static int g_view_dirty = 1, g_overflow_logged, g_unmapped;
 static float g_proj[16] __attribute__((aligned(16))), g_view[16] __attribute__((aligned(16))), g_model[16] __attribute__((aligned(16)));
 
-static void start_list(void) { sceGuStart(GU_DIRECT, g_list); g_view_dirty = 1; }
+/* GE state already sent in this list: a draw that needs the same state sends nothing (sceGu* calls and TexFlush are the per-batch cost) */
+typedef struct { int valid, img, px, py, mode, clut_x, clut_y; uint32_t epoch; const void *pix, *clut; int psm, w, h, stride, entries; } BoundTexture;
+static BoundTexture g_bound;
+static int g_blend_state = -2, g_tex_enabled = -1, g_texfunc_set;           /* blend: -1 off, 0..3 abr */
+static void state_forget(void) { g_bound.valid = 0; g_blend_state = -2; g_tex_enabled = -1; g_texfunc_set = 0; }
+static int g_draw_slot;                                    /* frame buffer (0..2, FRAME_BYTES apart in VRAM) the GE draws into */
+static void start_list(void) { sceGuStart(GU_DIRECT, g_list); g_view_dirty = 1; state_forget(); sceGuDrawBufferList(GU_PSM_8888, (void *)(uintptr_t)(g_draw_slot * FRAME_BYTES), FRAME_STRIDE); }
 
 int gpu_ge_init(void)
 {
@@ -77,26 +84,45 @@ static void update_view(void)
 
 static void blend_mode(int abr)
 {
-    switch (abr & 3) {
+    abr &= 3;
+    if (g_blend_state == abr) return;
+    switch (abr) {
     case 0: sceGuBlendFunc(GU_ADD, GU_FIX, GU_FIX, 0x808080, 0x808080); break;                  /* (B + F) / 2 */
     case 1: sceGuBlendFunc(GU_ADD, GU_FIX, GU_FIX, 0xffffff, 0xffffff); break;                  /* B + F */
     case 2: sceGuBlendFunc(GU_REVERSE_SUBTRACT, GU_FIX, GU_FIX, 0xffffff, 0xffffff); break;     /* B - F */
     default: sceGuBlendFunc(GU_ADD, GU_FIX, GU_FIX, 0x404040, 0xffffff); break;                 /* B + F / 4 */
     }
-    sceGuEnable(GU_BLEND);
+    if (g_blend_state == -2 || g_blend_state == -1) sceGuEnable(GU_BLEND);
+    g_blend_state = abr;
+}
+static void blend_off(void) { if (g_blend_state != -1) { sceGuDisable(GU_BLEND); g_blend_state = -1; } }
+static void texture_state(int on)
+{
+    if (g_tex_enabled == on) return;
+    if (on) { sceGuEnable(GU_TEXTURE_2D); sceGuEnable(GU_ALPHA_TEST); } else { sceGuDisable(GU_TEXTURE_2D); sceGuDisable(GU_ALPHA_TEST); }
+    g_tex_enabled = on;
 }
 
 static int bind_texture(const GpuDrawState *s)
 {
+    const uint32_t epoch = images_epoch();
+    BoundTexture *c = &g_bound;
+    texture_state(1);
+    if (c->valid && c->epoch == epoch && c->img == s->img && c->px == s->page.px && c->py == s->page.py && c->mode == s->page.mode &&
+        (s->page.mode == 2 || (c->clut_x == s->clut_x && c->clut_y == s->clut_y))) return 0;       /* identical binding already in the GE */
     TexBinding b;
     if (texture_prepare(&s->page, s->clut_x, s->clut_y, s->img, &b)) return -1;
-    sceGuEnable(GU_TEXTURE_2D); sceGuEnable(GU_ALPHA_TEST);
-    sceGuTexMode(b.psm, 0, 0, 0);
-    if (b.clut) { sceGuClutMode(GU_PSM_5551, 0, 0xff, 0); sceGuClutLoad(b.clut_entries / 8, b.clut); }
-    sceGuTexImage(0, b.w, b.h, b.stride, b.pixels);
-    sceGuTexScale(1024.0f / (float)b.w, 1024.0f / (float)b.h);                              /* vertex u,v are texel << 5 */
-    sceGuSendCommandi(201, GU_TFX_MODULATE | (GU_TCC_RGBA << 8) | (1 << 16));               /* texture * vertex colour * 2: 0x80 is neutral, as on the console */
-    sceGuTexFlush();
+    const int same_tex = c->valid && c->epoch == epoch && c->pix == b.pixels && c->psm == b.psm && c->w == b.w && c->h == b.h && c->stride == b.stride;
+    const int same_clut = same_tex && c->clut == b.clut && c->entries == b.clut_entries;
+    if (!same_tex) {
+        sceGuTexMode(b.psm, 0, 0, 0);
+        sceGuTexImage(0, b.w, b.h, b.stride, b.pixels);
+        sceGuTexScale(1024.0f / (float)b.w, 1024.0f / (float)b.h);                              /* vertex u,v are texel << 5 */
+    }
+    if (!same_clut && b.clut) { sceGuClutMode(GU_PSM_5551, 0, 0xff, 0); sceGuClutLoad(b.clut_entries / 8, b.clut); }
+    if (!g_texfunc_set) { sceGuSendCommandi(201, GU_TFX_MODULATE | (GU_TCC_RGBA << 8) | (1 << 16)); g_texfunc_set = 1; }   /* texture * vertex colour * 2: 0x80 is neutral, as on the console */
+    if (!same_tex || !same_clut) sceGuTexFlush();
+    *c = (BoundTexture){ 1, s->img, s->page.px, s->page.py, s->page.mode, s->clut_x, s->clut_y, epoch, b.pixels, b.clut, b.psm, b.w, b.h, b.stride, b.clut_entries };
     return 0;
 }
 
@@ -137,11 +163,11 @@ static void flush_inner(void)
     const int prim = g_batch_prim ? GU_LINES : GU_TRIANGLES;
     const int probe = g_perf_geprobe, probe_verts = g_n, probe_line = g_batch_prim;
     if (!s->textured) {
-        sceGuDisable(GU_TEXTURE_2D); sceGuDisable(GU_ALPHA_TEST);
-        if (s->semi) blend_mode(s->abr); else sceGuDisable(GU_BLEND);
+        texture_state(0);
+        if (s->semi) blend_mode(s->abr); else blend_off();
         sceGuDrawArray(prim, VTYPE, g_n, 0, mem);
     } else if (!bind_texture(s)) {                        /* textured: one pass, the GE reads texels and palette in place */
-        if (s->semi) blend_mode(s->abr); else sceGuDisable(GU_BLEND);
+        if (s->semi) blend_mode(s->abr); else blend_off();
         sceGuDrawArray(prim, VTYPE, g_n, 0, mem);
     }
     if (probe) probe_batch(s, mem, probe_verts, probe_line);
@@ -154,10 +180,12 @@ static int state_break(const GpuDrawState *a, const GpuDrawState *b)
     if (a->textured != b->textured) return PW_TEXTURED;
     if (a->semi != b->semi || (a->semi && a->abr != b->abr)) return PW_BLEND;
     if (!a->textured) return -1;
+    /* Only what changes the GE binding breaks a batch.  u/v offsets and the texture window are already baked into each vertex, and the offset is
+     * fixed by (image, page), so they never need a break of their own. */
     if (a->img != b->img) return PW_TEX_IMAGE;
-    if (a->clut_x != b->clut_x || a->clut_y != b->clut_y) return PW_TEX_CLUT;
-    if (a->u_off != b->u_off || a->v_off != b->v_off) return PW_TEX_OFFSET;
-    return memcmp(&a->page, &b->page, sizeof(TexPage)) ? PW_TEX_PAGE : -1;
+    if (a->page.px != b->page.px || a->page.py != b->page.py || a->page.mode != b->page.mode) return PW_TEX_PAGE;
+    if (a->page.mode != 2 && (a->clut_x != b->clut_x || a->clut_y != b->clut_y)) return PW_TEX_CLUT;
+    return -1;
 }
 static void flush_why(int why) { if (g_n) { perf_why((PerfWhy)why); flush(); } }
 
@@ -225,11 +253,13 @@ void gpu_ge_present(void)
     sceGuSync(0, 0);
     perf_leave(perf_prev);
     de_trace(LC_GE, "present: pool %u/%u bytes, GE done in %u us, area x %u..%u y1=%u", used, POOL_BYTES, sceKernelGetSystemTimeLow() - t0, (uint32_t)R.x0, (uint32_t)R.x1, (uint32_t)R.y1);
+    /* Triple buffered, non-blocking flip: the finished buffer is shown at the next vblank (NEXTFRAME) and the GE draws the next frame into the third
+     * buffer, so the game thread never waits for a refresh here - the game's own frame-pacing loop sets the rate. */
     perf_prev = perf_enter(PB_PRESENT);
-    sceDisplayWaitVblankStart();                                              /* one presented game frame = one display refresh */
+    sceDisplaySetFrameBuf((void *)((uintptr_t)sceGeEdramGetAddr() + (uintptr_t)g_draw_slot * FRAME_BYTES), FRAME_STRIDE, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
+    g_draw_slot = (g_draw_slot + 1) % 3;
     perf_leave(perf_prev);
     perf_prev = perf_enter(PB_GE);
-    sceGuSwapBuffers();
     g_pool_used = 0; g_overflow_logged = 0; g_unmapped = 0;
     images_new_frame();
     start_list();

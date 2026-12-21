@@ -117,8 +117,8 @@ INLINE void push_color(uint32_t *fl)
         "vfim.s  S730, 1.0\n"
         "vfim.s  S731, 256.0\n"
         "vfim.s  S732, 256.0\n"
-        "vmul.t  C730, C630, C730\n"           /* r, 256 g, 256 b */
-        "vmul.s  S732, S732, S733\n"           /* 65536 b */
+        "vmul.s  S732, S732, S733\n"           /* 65536 for b: must be scaled BEFORE the weighting multiply */
+        "vmul.t  C730, C630, C730\n"           /* r, 256 g, 65536 b */
         "vfad.t  S703, C730\n"                 /* r | g << 8 | b << 16 */
         "vf2iz.s S703, S703, 0\n"
         "vf2iz.s S713, S713, 0\n"

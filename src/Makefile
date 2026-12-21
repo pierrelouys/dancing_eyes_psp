@@ -2,7 +2,7 @@
 TARGET = DancingEyes
 KDIR = kernel
 KBUILD = kernel_build
-OBJS = main.o rom.o rom_codec.o bios_calls.o kernel_traps.o bios_printf.o de_log.o reloc_apply.o image_relocs.o loader.o guest_call.o devices.o data_rom.o hwtrap.o image_hwsites.o gte.o gte_matrix_vfpu.o gte_fast.o image_gtesites.o gpu_images.o gpu_libgpu.o gpu_ge.o gpu_prim.o trace.o fault.o fault_entry.o monitor.o bios_names.o memory_meter.o perf.o input.o kernel_bridge.o $(KBUILD)/dekernel_embedded.o $(KBUILD)/dekernel_imports.o
+OBJS = main.o rom.o rom_codec.o bios_calls.o kernel_traps.o bios_printf.o de_log.o reloc_apply.o image_relocs.o loader.o guest_call.o devices.o data_rom.o hwtrap.o image_hwsites.o gte.o gte_matrix_vfpu.o gte_fast.o gte_native.o image_gtesites.o gpu_images.o gpu_libgpu.o gpu_ge.o gpu_prim.o trace.o fault.o fault_entry.o monitor.o bios_names.o memory_meter.o perf.o hook_prof_table.o input.o kernel_bridge.o $(KBUILD)/dekernel_embedded.o $(KBUILD)/dekernel_imports.o
 INCDIR = .
 CFLAGS = -O2 -G0 -Wall
 CXXFLAGS = $(CFLAGS) -fno-exceptions -fno-rtti
@@ -11,7 +11,7 @@ LIBDIR =
 LDFLAGS =
 # miniz (psp-packages, group psp-libraries) reads the ROM zip.  Check: psp-pacman -Q miniz ; psp-pkg-config --cflags --libs miniz
 CFLAGS += $(shell psp-pkg-config --cflags miniz 2>/dev/null)
-LIBS = -lminiz -lpspsdk -lpspdebug -lpspgu -lpspgum -lpspdisplay -lpspctrl
+LIBS = -lminiz -lpspsdk -lpspdebug -lpspgu -lpspgum -lpspdisplay -lpspge -lpspctrl
 # PRX output so PSPLINK can ldstart it (tools/psplink/run.sh). EBOOT.PBP is the standalone build.
 BUILD_PRX = 1
 PSP_FW_VERSION = 371

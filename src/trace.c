@@ -185,3 +185,14 @@ void trace_fatal(const char *why, const uint32_t *regs, uint32_t host_pc, uint32
     de_log_commit();
     trace_screen_and_wait(why);
 }
+
+
+volatile uint32_t g_hook_trace_all;   /* set by the OT walker at the first bad node: every native hook entry/exit is then logged */
+void trace_hook_entry(const char *name, uint32_t caller_host_ra, uint32_t a0, uint32_t a1)
+{
+    de_log("[hook] %s enter ra=%08x a0=%08x a1=%08x", name, (unsigned)caller_host_ra, (unsigned)a0, (unsigned)a1);
+}
+void trace_hook_exit(const char *name, uint32_t ret)
+{
+    de_log("[hook] %s exit v0=%08x", name, (unsigned)ret);
+}

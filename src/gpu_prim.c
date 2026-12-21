@@ -10,6 +10,7 @@
 #include "gpu.h"
 #include "loader.h"
 #include "de_log.h"
+#include "trace.h"
 #include <string.h>
 
 typedef struct {
@@ -199,6 +200,8 @@ static uint32_t command_words(uint32_t cmd)
     return cmd == 0x02 ? 3 : 1;
 }
 
+static uint32_t g_packet_faults;                                  /* bumped whenever gpu_run_packet drops or truncates a packet: lets the walker report the node that carried it */
+
 /* One packet of n words (an ordering-table node body, a DR_ENV/DR_MODE/DR_AREA/DR_OFFSET packet, or a command array): every command in it is executed in place. */
 void gpu_run_packet(const uint32_t *w, uint32_t n)
 {
@@ -208,16 +211,16 @@ void gpu_run_packet(const uint32_t *w, uint32_t n)
         const uint32_t cmd = w[i] >> 24, left = n - i;
         if (cmd >= 0x40 && cmd < 0x60) { i += prim_line(w + i, left, cmd); continue; }
         if ((cmd & 0xe0) == 0xa0) {                                                            /* A0: image upload, data follows the three header words */
-            if (left < 3) { de_log("[gpu] truncated upload header (%u words)", (unsigned)left); return; }
+            if (left < 3) { de_log("[gpu] truncated upload header (%u words)", (unsigned)left); g_packet_faults++; return; }
             int uw = w[i + 2] & 0xffff, uh = w[i + 2] >> 16; if (!uw) uw = 1024; if (!uh) uh = 1024;
             const uint32_t data = ((uint32_t)uw * (uint32_t)uh + 1) / 2;
-            if (cmd != 0xa0 || left < 3 + data) { de_log("[gpu] malformed upload packet (cmd %02x, %u of %u words)", (unsigned)cmd, (unsigned)left, (unsigned)(3 + data)); return; }
+            if (cmd != 0xa0 || left < 3 + data) { de_log("[gpu] malformed upload packet (cmd %02x, %u of %u words)", (unsigned)cmd, (unsigned)left, (unsigned)(3 + data)); g_packet_faults++; return; }
             S.vram_up++;
             if (vram_load_block(w[i + 1] & 0x3ff, (w[i + 1] >> 16) & 0x3ff, uw, uh, (const uint16_t *)(w + i + 3))) de_log("[gpu] packet upload %d,%d %dx%d failed", (int)(w[i + 1] & 0x3ff), (int)((w[i + 1] >> 16) & 0x3ff), uw, uh);
             i += 3 + data; continue;
         }
         const uint32_t len = command_words(cmd);
-        if (len > left) { de_log("[gpu] command %02x needs %u words, packet has %u: dropped", (unsigned)cmd, (unsigned)len, (unsigned)left); return; }
+        if (len > left) { de_log("[gpu] command %02x needs %u words, packet has %u: dropped", (unsigned)cmd, (unsigned)len, (unsigned)left); g_packet_faults++; return; }
         if (cmd >= 0x20 && cmd < 0x40) prim_polygon(w + i, cmd);
         else if (cmd >= 0x60 && cmd < 0x80) prim_rect(w + i, cmd);
         else switch (cmd) {
@@ -244,18 +247,31 @@ static const uint32_t *packet_at(uint32_t addr24, uint32_t base, uint32_t hi, ui
     if (host < base || host + 4 + words * 4 > base + GUEST_RAM_SIZE) return 0;
     return (const uint32_t *)(uintptr_t)host;
 }
+static uint32_t g_node_reports;
+extern volatile uint32_t g_hook_trace_all;
 void gpu_draw_ordering_table(uint32_t head)                       /* libgpu DrawOTag / PutDrawEnv: walk the linked list, executing each packet */
 {
     const uint32_t base = (uint32_t)(uintptr_t)loader_map()->ram, hi = base & 0xff000000u;
-    uint32_t addr = head & 0x00ffffffu, nodes = 0;
+    uint32_t addr = head & 0x00ffffffu, nodes = 0, prev_addr = 0xffffffu, prev_tag = 0;
     for (; nodes < (1u << 20); nodes++) {
         const uint32_t *hdr = packet_at(addr, base, hi, 0);
         if (!hdr) { de_log("[gpu] ordering-table link %08x outside guest RAM", (unsigned)addr); return; }
         const uint32_t tag = *hdr, n = tag >> 24;
         if (n) {
             if (!packet_at(addr, base, hi, n)) { de_log("[gpu] packet at %08x (%u words) runs outside guest RAM", (unsigned)addr, (unsigned)n); return; }
+            const uint32_t faults_before = g_packet_faults;
             gpu_run_packet(hdr + 1, n);
+            if (g_packet_faults != faults_before && g_node_reports < 24) {                 /* where did the chain reach a node nobody built this frame? */
+                char where[160];
+                g_node_reports++;
+                g_hook_trace_all = 1;                                                       /* from here every native hook entry/exit is logged: the process dies shortly after */
+                trace_describe_addr(hi | (addr & ~3u), where, sizeof where);
+                de_log("[gpu] BAD NODE #%u: node %08x (host %08x: %s) reached from node %08x (its tag %08x), head %08x, step %u; tag=%08x words: %08x %08x %08x %08x",
+                       (unsigned)g_node_reports, (unsigned)addr, (unsigned)(hi | (addr & ~3u)), where, (unsigned)prev_addr, (unsigned)prev_tag, (unsigned)(head & 0xffffffu), (unsigned)nodes,
+                       (unsigned)tag, (unsigned)hdr[1], (unsigned)(n > 1 ? hdr[2] : 0), (unsigned)(n > 2 ? hdr[3] : 0), (unsigned)(n > 3 ? hdr[4] : 0));
+            }
         }
+        prev_addr = addr; prev_tag = tag;
         if ((tag & 0x00ffffffu) == 0x00ffffffu) return;
         addr = tag & 0x00ffffffu;
     }
