@@ -305,14 +305,16 @@ void gte_native_light_colors(const uint32_t *src, int32_t count)
     light_setup();
     uint32_t ring[3] = { gr(R_RGB0), gr(R_RGB1), gr(R_RGB2) };
     light_state st = { {0, 0, 0}, 0 };
-    int32_t rem = count > 0 ? count : 1;                 /* the original is a do-while */
-    const uint32_t *p = src;
-    do {
-        const uint32_t lit = rem == 1 ? light_vertex(p[0], p[1], p[2], 1, &st) : light_vertex(p[0], p[1], p[2], 0, &st);
-        p += 3;
-        *dst++ = lit;
-        if (rem <= 3) { ring[0] = ring[1]; ring[1] = ring[2]; ring[2] = lit; }
-    } while (--rem > 0);
+    const int32_t total = count > 0 ? count : 1;         /* the original is a do-while */
+    const int32_t bulk = total > 3 ? total - 3 : 0;      /* the last three stay in the RGB FIFO: exact */
+    const uint32_t *p = src + 3 * bulk;
+    for (int32_t i = bulk; i < total; i++, p += 3) {
+        const uint32_t lit = light_vertex(p[0], p[1], p[2], i == total - 1, &st);
+        dst[i] = lit;
+        ring[0] = ring[1]; ring[1] = ring[2]; ring[2] = lit;
+    }
+    light_fast_setup();
+    for (int32_t i = 0; i < bulk; i++) dst[i] = light_fast(src + 3 * i, src[3 * i + 2]);
     gw(R_VXY0, p[0]); gw(R_VZ0, p[1]); gw(R_RGBC, p[2]);
     gw(R_RGB0, ring[0]); gw(R_RGB1, ring[1]); gw(R_RGB2, ring[2]);
     light_publish_state(&st);
@@ -333,11 +335,12 @@ void gte_native_light_colors_depth_faded(const uint32_t *src, int32_t count, con
     light_state unused_state;
     int32_t last_mac[3] = {0, 0, 0}, last_fc[3] = {0, 0, 0}, last_i0 = 0;
     uint32_t last_flags = 0, last_lit = 0;
+    const uint32_t exact_last = light_vertex(src[3 * last], src[3 * last + 1], src[3 * last + 2], 0, &unused_state);
+    light_fast_setup();
     for (int32_t i = 0; i <= last; i++) {
         const int32_t f = fade[i];
         if (f > 240) continue;
-        const uint32_t *p = src + 3 * i;
-        const uint32_t lit = light_vertex(p[0], p[1], p[2], 0, &unused_state);
+        const uint32_t lit = i == last ? exact_last : light_fast(src + 3 * i, src[3 * i + 2]);
         const uint32_t old = dst[i];
         const int32_t i0 = (int16_t)(f << 4);
         uint32_t out = lit & 0xff000000u;
@@ -431,20 +434,25 @@ void gte_native_light_colors_tinted(const uint32_t *src, uint32_t count, const u
     light_setup();
     uint32_t ring[3] = { gr(R_RGB0), gr(R_RGB1), gr(R_RGB2) };
     light_state st = { {0, 0, 0}, 0 };
-    const uint32_t *p = src;
-    uint32_t rem = count;
-    do {
-        const uint32_t lit = rem == 1 ? light_vertex(p[0], p[1], p[2], 1, &st) : light_vertex(p[0], p[1], p[2], 0, &st);
-        p += 3;
+    /* last three: exact (they stay in the RGB FIFO); the rest in float */
+    const uint32_t bulk = count > 3 ? count - 3 : 0;
+    uint32_t exact[3] = {0, 0, 0};
+    const uint32_t *p = src + 3 * bulk;
+    for (uint32_t i = bulk; i < count; i++, p += 3) {
+        exact[i - bulk] = light_vertex(p[0], p[1], p[2], i == count - 1, &st);
+        ring[0] = ring[1]; ring[1] = ring[2]; ring[2] = exact[i - bulk];
+    }
+    light_fast_setup();
+    for (uint32_t i = 0; i < count; i++) {
+        const uint32_t lit = i >= bulk ? exact[i - bulk] : light_fast(src + 3 * i, src[3 * i + 2]);
         uint32_t out = lit & 0xff000000u;
         for (int c = 0; c < 3; c++) {
             uint32_t v = (((lit >> (8 * c)) & 0xffu) * tint[c]) >> 8;
             if (v >= 256) v = 255;
             out |= v << (8 * c);
         }
-        *dst++ = out;
-        if (rem <= 3) { ring[0] = ring[1]; ring[1] = ring[2]; ring[2] = lit; }
-    } while (--rem != 0);
+        dst[i] = out;
+    }
     gw(R_VXY0, p[0]); gw(R_VZ0, p[1]); gw(R_RGBC, p[2]);
     gw(R_RGB0, ring[0]); gw(R_RGB1, ring[1]); gw(R_RGB2, ring[2]);
     light_publish_state(&st);

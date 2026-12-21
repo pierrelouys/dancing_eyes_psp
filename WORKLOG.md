@@ -214,3 +214,4 @@
 2026-12-21: renderer cost cut: texture pages composed in main RAM by GE block transfer (no per-upload texture switches), one-word draw-state key, packets written straight into the GE vertex pool (no GpuVertex copy / batch memcpy); NOT built or run
 2026-12-21: GE build timer restored around the ordering-table walk; NOT built or run
 2026-12-21: vertex transform / fade / box cull: non-tail vertices fully on the VFPU in float (gte_vertex_float_inl.h); GE stall address moved every 16th draw; empty ordering-table slots skipped in a tight loop; NOT built or run
+2026-12-21: float VFPU lighting (light_fast) for LightColors, LightColorsDepthFaded, LightColorsTinted, applied on the 202823 base; not built or run

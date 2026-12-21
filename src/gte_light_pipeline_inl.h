@@ -99,6 +99,45 @@ GV_INLINE uint32_t light_vertex(const uint32_t nxy, const uint32_t nz, const uin
     return packed | (rgbc & 0xff000000u);
 }
 
+/* ---- float lighting: the port's own path for every vertex whose GTE leftovers nothing can see ----
+ * colour' = clamp(colour * clamp(BK + LCM * clamp(LLM * N)) / 4096), in plain VFPU floats: no hi/lo split, no intermediate floors, normals and colour
+ * loaded straight from the record.  Differs from NCCS by at most 1 step per channel.
+ * light_fast_setup() follows light_setup() and overwrites the hi rows with the merged matrices, so run any exact light_vertex() calls FIRST.
+ * C400..C420 = LLM, C600..C620 = LCM (rows), C500 = 0, C510 = 255, C520 = 32767, S513 = 255/256. */
+GV_INLINE void light_fast_setup(void)
+{
+    __asm__ volatile (
+        "vscl.t  C400, C400, S423\n" "vadd.t  C400, C400, C500\n" "vscl.t  C400, C400, S503\n"
+        "vscl.t  C410, C410, S423\n" "vadd.t  C410, C410, C510\n" "vscl.t  C410, C410, S503\n"
+        "vscl.t  C420, C420, S423\n" "vadd.t  C420, C420, C520\n" "vscl.t  C420, C420, S503\n"
+        "vscl.t  C600, C600, S423\n" "vadd.t  C600, C600, C700\n" "vscl.t  C600, C600, S503\n"
+        "vscl.t  C610, C610, S423\n" "vadd.t  C610, C610, C710\n" "vscl.t  C610, C610, S503\n"
+        "vscl.t  C620, C620, S423\n" "vadd.t  C620, C620, C720\n" "vscl.t  C620, C620, S503\n"
+        "vzero.t C500\n"
+        "vone.t  C510\n" "vscl.t  C510, C510, S523\n"
+        "vone.t  C520\n" "vscl.t  C520, C520, S603\n"
+        "vfim.s  S513, 0.99609375\n"
+        : : : "memory");
+}
+/* rec = {normal xy, normal z, colour | code << 24}; returns the lit word with the code byte */
+GV_INLINE uint32_t light_fast(const uint32_t *rec, const uint32_t rgbc)
+{
+    uint32_t packed;
+    __asm__ volatile (
+        "lv.s    S530, 0(%1)\n" "lv.s    S531, 4(%1)\n"
+        "vs2i.p  C430, C530\n" "vi2f.t  C430, C430, 16\n"
+        "vdot.t  S730, C400, C430\n" "vdot.t  S731, C410, C430\n" "vdot.t  S732, C420, C430\n"
+        "vmax.t  C730, C730, C500\n" "vmin.t  C730, C730, C520\n"
+        "vdot.t  S430, C600, C730\n" "vdot.t  S431, C610, C730\n" "vdot.t  S432, C620, C730\n"
+        "vadd.s  S430, S430, S613\n" "vadd.s  S431, S431, S623\n" "vadd.s  S432, S432, S703\n"
+        "vmax.t  C430, C430, C500\n" "vmin.t  C430, C430, C520\n"
+        "mtv     %2, S730\n" "vuc2ifs.s C530, S730\n" "vi2f.t  C530, C530, 23\n" "vscl.t  C530, C530, S513\n"
+        "vmul.t  C530, C530, C430\n" "vscl.t  C530, C530, S503\n" "vmin.t  C530, C530, C510\n"
+        "vf2iz.t C530, C530, 23\n" "vi2uc.q S730, C530\n" "mfv     %0, S730\n"
+        : "=r"(packed) : "r"(rec), "r"(rgbc) : "memory");
+    return (packed & 0x00ffffffu) | (rgbc & 0xff000000u);
+}
+
 /* leave the registers of the last NCCS behind (the caller sets V0 / RGBC / the RGB FIFO as its loop does) */
 GV_INLINE void light_publish_state(const light_state *st)
 {
