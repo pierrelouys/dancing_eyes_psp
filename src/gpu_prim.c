@@ -9,6 +9,7 @@
  */
 #include "gpu.h"
 #include "loader.h"
+#include "perf.h"
 #include "de_log.h"
 #include "trace.h"
 #include <string.h>
@@ -88,70 +89,88 @@ static void set_texpage(uint32_t tp)
     E.abr = (tp >> 5) & 3; E.tmode = (tp >> 7) & 3; if (E.tmode == 3) E.tmode = 2;
     E.dither = (tp >> 9) & 1;
 }
-static void make_state(GpuDrawState *s, int textured, int semi, uint32_t clut)
+static inline uint32_t state_key(int textured, int semi, uint32_t clut)
 {
-    memset(s, 0, sizeof *s);
-    s->textured = (uint8_t)textured; s->semi = (uint8_t)semi; s->abr = (uint8_t)E.abr;
-    s->page = (TexPage){ (uint8_t)E.tpx, (uint8_t)E.tpy, (uint8_t)E.tmode, (uint8_t)E.win_mask_x, (uint8_t)E.win_mask_y, (uint8_t)E.win_off_x, (uint8_t)E.win_off_y, 0 };
-    s->clut_x = (uint16_t)((clut & 0x3f) * 16); s->clut_y = (uint16_t)((clut >> 6) & 0x3ff);
+    uint32_t k = semi ? GE_SEMI | (uint32_t)E.abr << GE_ABR_SHIFT : 0;
+    if (textured) {
+        k |= GE_TEXTURED | (uint32_t)E.tmode << GE_MODE_SHIFT | (uint32_t)E.tpx << GE_PX_SHIFT | (uint32_t)E.tpy << GE_PY_SHIFT;
+        if (E.tmode != 2) k |= clut << GE_CLUT_SHIFT;
+    }
+    return k;
 }
-static GpuVertex make_vertex(uint32_t xy, uint32_t uv, uint32_t rgb)
-{ return (GpuVertex){ (int16_t)sx11(xy), (int16_t)sy11(xy), (uint16_t)(uv & 0xff), (uint16_t)((uv >> 8) & 0xff), 0, 0, rgb & 0xffffffu }; }
+static inline uint32_t pack_xy(uint32_t xy) { return (uint32_t)(uint16_t)sx11(xy) | (uint32_t)sy11(xy) << 16; }
+/* packet u,v bytes -> the GE's u | v<<16, through the texture window when one is set */
+static inline uint32_t pack_uv(uint32_t uv)
+{
+    uint32_t u = uv & 0xff, v = (uv >> 8) & 0xff;
+    if (__builtin_expect((E.win_mask_x | E.win_mask_y) != 0, 0)) {
+        if (E.win_mask_x) u = (u & ~(uint32_t)(E.win_mask_x * 8)) | (uint32_t)((E.win_off_x & E.win_mask_x) * 8);
+        if (E.win_mask_y) v = (v & ~(uint32_t)(E.win_mask_y * 8)) | (uint32_t)((E.win_off_y & E.win_mask_y) * 8);
+    }
+    return u | v << 16;
+}
 
-static void prim_polygon(const uint32_t *w, uint32_t cmd)          /* POLY_F3/F4/FT3/FT4/G3/G4/GT3/GT4 */
+static void prim_polygon(const uint32_t *w, uint32_t cmd)          /* POLY_F3/F4/FT3/FT4/G3/G4/GT3/GT4: packet -> GE vertices */
 {
     const int quad = (cmd >> 3) & 1, tex = (cmd >> 2) & 1, gouraud = (cmd >> 4) & 1, semi = (cmd >> 1) & 1, raw = cmd & 1;
-    const int n = quad ? 4 : 3;
-    GpuVertex v[4]; uint32_t clut = 0; int k = 1;
-    for (int i = 0; i < n; i++) {
-        const uint32_t rgb = (i == 0) ? w[0] : (gouraud ? w[k++] : w[0]);
-        const uint32_t xy = w[k++], uv = tex ? w[k++] : 0;
-        if (tex && i == 0) clut = uv >> 16;
-        if (tex && i == 1) set_texpage(uv >> 16);
-        v[i] = make_vertex(xy, uv, (tex && raw) ? 0x808080u : rgb);
-    }
-    GpuDrawState s; make_state(&s, tex, semi, clut);
-    if (quad) { S.quad++; gpu_ge_quad(&s, v); } else { S.tri++; gpu_ge_triangle(&s, &v[0], &v[1], &v[2]); }
+    const int stride = 1 + tex + gouraud;                          /* words per vertex */
+    uint32_t clut = 0;
+    if (tex) { clut = w[2] >> 16; set_texpage(w[2 + stride] >> 16); }
+    if (quad) S.quad++; else S.tri++;
     E.drew_since_present = 1;
+    GeVertex *o = gpu_ge_reserve(state_key(tex, semi, clut), quad ? 6 : 3);
+    if (!o) return;
+    const uint32_t flat = 0xff000000u | ((tex && raw) ? 0x808080u : (w[0] & 0xffffffu));
+    const uint32_t *p = w + 1;
+    for (int i = 0; i < (quad ? 4 : 3); i++, p += stride) {
+        GeVertex *d = &o[i < 3 ? i : 5];
+        d->color = (gouraud && i && !(tex && raw)) ? 0xff000000u | (p[-1] & 0xffffffu) : flat;
+        d->xy = pack_xy(p[0]);
+        d->uv = tex ? pack_uv(p[1]) : 0;
+        d->z = 0;
+    }
+    if (quad) { o[3] = o[1]; o[4] = o[2]; }                        /* triangles (0,1,2) and (1,2,3) */
 }
 
-static void rect_tile(const GpuDrawState *s, int x, int y, int u, int v, int rw, int rh, uint32_t rgb)
+static void rect_tile(uint32_t key, int x, int y, int u, int v, int rw, int rh, uint32_t color)
 {
-    const GpuVertex q[4] = {
-        { (int16_t)x,        (int16_t)y,        (uint16_t)u,        (uint16_t)v,        0, 0, rgb },
-        { (int16_t)(x + rw), (int16_t)y,        (uint16_t)(u + rw), (uint16_t)v,        0, 0, rgb },
-        { (int16_t)x,        (int16_t)(y + rh), (uint16_t)u,        (uint16_t)(v + rh), 0, 0, rgb },
-        { (int16_t)(x + rw), (int16_t)(y + rh), (uint16_t)(u + rw), (uint16_t)(v + rh), 0, 0, rgb } };
-    gpu_ge_quad(s, q);
+    GeVertex *o = gpu_ge_reserve(key, 6);
+    if (!o) return;
+    const uint32_t l = (uint16_t)x, r = (uint16_t)(x + rw), t = (uint32_t)(uint16_t)y << 16, b = (uint32_t)(uint16_t)(y + rh) << 16;
+    const uint32_t ul = (uint32_t)u, ur = (uint32_t)(u + rw), vt = (uint32_t)v << 16, vb = (uint32_t)(v + rh) << 16;
+    o[0] = (GeVertex){ ul | vt, color, l | t, 0 }; o[1] = o[3] = (GeVertex){ ur | vt, color, r | t, 0 };
+    o[2] = o[4] = (GeVertex){ ul | vb, color, l | b, 0 }; o[5] = (GeVertex){ ur | vb, color, r | b, 0 };
 }
-/* SPRT/TILE: sprites run past texel 255 and wrap (the page repeats).  The GE texture coordinate is a signed 16-bit value, so a sprite
- * is cut into tiles of at most 256 texels per axis, each starting inside the page: u + width <= 511 always. */
+/* SPRT/TILE: sprites run past texel 255 and wrap (the page repeats: GE_REPEAT on a 256x256 page).  Cut into tiles of at most 256 texels per axis. */
 static void prim_rect(const uint32_t *w, uint32_t cmd)
 {
     const int tex = (cmd >> 2) & 1, semi = (cmd >> 1) & 1, raw = cmd & 1, size = (cmd >> 3) & 3;
     int k = 1; const uint32_t xy = w[k++], uv = tex ? w[k++] : 0;
     int rw, rh;
     if (size == 0) { rw = w[k] & 0x3ff; rh = (w[k] >> 16) & 0x1ff; } else rw = rh = size == 1 ? 1 : size == 2 ? 8 : 16;
-    const uint32_t rgb = ((tex && raw) ? 0x808080u : w[0]) & 0xffffffu;
-    const int x = sx11(xy), y = sy11(xy), u = uv & 0xff, vv = (uv >> 8) & 0xff;
+    const uint32_t color = 0xff000000u | (((tex && raw) ? 0x808080u : w[0]) & 0xffffffu);
+    const uint32_t first = pack_uv(uv);
+    const int x = sx11(xy), y = sy11(xy), u = first & 0xff, vv = (first >> 16) & 0xff;
     S.rect++;
-    GpuDrawState s; make_state(&s, tex, semi, uv >> 16);
+    const uint32_t key = state_key(tex, semi, uv >> 16);
     for (int oy = 0; oy < rh; oy += 256) {
         const int th = rh - oy > 256 ? 256 : rh - oy;
         for (int ox = 0; ox < rw; ox += 256) {
             const int tw = rw - ox > 256 ? 256 : rw - ox;
-            rect_tile(&s, x + ox, y + oy, (u + ox) & 255, (vv + oy) & 255, tw, th, rgb);
+            rect_tile(key, x + ox, y + oy, (u + ox) & 255, (vv + oy) & 255, tw, th, color);
         }
     }
     E.drew_since_present = 1;
 }
 
-static void line_segment(const GpuVertex *a, const GpuVertex *b, int semi)
+static void line_segment(uint32_t xy0, uint32_t rgb0, uint32_t xy1, uint32_t rgb1, int semi)
 {
     S.line++;
-    GpuDrawState s; make_state(&s, 0, semi, 0);
-    gpu_ge_line(&s, a, b);
     E.drew_since_present = 1;
+    GeVertex *o = gpu_ge_reserve(state_key(0, semi, 0) | GE_LINE, 2);
+    if (!o) return;
+    o[0] = (GeVertex){ 0, 0xff000000u | (rgb0 & 0xffffffu), pack_xy(xy0), 0 };
+    o[1] = (GeVertex){ 0, 0xff000000u | (rgb1 & 0xffffffu), pack_xy(xy1), 0 };
 }
 /* LINE_F2/G2 and the polyline forms: the whole line list is inside the packet, ending at the 0x5xxx5xxx terminator.  Returns the words used. */
 static uint32_t prim_line(const uint32_t *w, uint32_t n, uint32_t cmd)
@@ -159,16 +178,16 @@ static uint32_t prim_line(const uint32_t *w, uint32_t n, uint32_t cmd)
     const int gouraud = (cmd >> 4) & 1, semi = (cmd >> 1) & 1, poly = (cmd >> 3) & 1;
     const uint32_t first = gouraud ? 4 : 3;
     if (n < first) return n;
-    GpuVertex a = make_vertex(w[1], 0, w[0]), b = make_vertex(gouraud ? w[3] : w[2], 0, gouraud ? w[2] : w[0]);
-    line_segment(&a, &b, semi);
+    uint32_t last_xy = gouraud ? w[3] : w[2], last_rgb = gouraud ? w[2] : w[0];
+    line_segment(w[1], w[0], last_xy, last_rgb, semi);
     if (!poly) return first;
     uint32_t k = first;
     while (k < n && (w[k] & 0xf000f000u) != 0x50005000u) {
         uint32_t rgb = w[0];
         if (gouraud) { rgb = w[k++]; if (k >= n) break; }
-        const GpuVertex next = make_vertex(w[k++], 0, rgb);
-        line_segment(&b, &next, semi);
-        b = next;
+        const uint32_t xy = w[k++];
+        line_segment(last_xy, last_rgb, xy, rgb, semi);
+        last_xy = xy; last_rgb = rgb;
     }
     return k < n ? k + 1 : n;
 }
@@ -249,14 +268,27 @@ static const uint32_t *packet_at(uint32_t addr24, uint32_t base, uint32_t hi, ui
 }
 static uint32_t g_node_reports;
 extern volatile uint32_t g_hook_trace_all;
-void gpu_draw_ordering_table(uint32_t head)                       /* libgpu DrawOTag / PutDrawEnv: walk the linked list, executing each packet */
+static void walk_ordering_table(uint32_t head);
+void gpu_draw_ordering_table(uint32_t head)                       /* timed as GE build (GE submit nested inside is charged to itself) */
+{
+    const int perf_prev = perf_enter(PB_GE_BUILD);
+    walk_ordering_table(head);
+    perf_leave(perf_prev);
+}
+static void walk_ordering_table(uint32_t head)                       /* libgpu DrawOTag / PutDrawEnv: walk the linked list, executing each packet */
 {
     const uint32_t base = (uint32_t)(uintptr_t)loader_map()->ram, hi = base & 0xff000000u;
     uint32_t addr = head & 0x00ffffffu, nodes = 0, prev_addr = 0xffffffu, prev_tag = 0;
     for (; nodes < (1u << 20); nodes++) {
         const uint32_t *hdr = packet_at(addr, base, hi, 0);
         if (!hdr) { de_log("[gpu] ordering-table link %08x outside guest RAM", (unsigned)addr); return; }
-        const uint32_t tag = *hdr, n = tag >> 24;
+        uint32_t tag = *hdr, n = tag >> 24;
+        while (!n && (tag & 0x00ffffffu) != 0x00ffffffu) {              /* runs of empty table slots */
+            const uint32_t next = tag & 0x00fffffcu;
+            if ((hi | next) - base > GUEST_RAM_SIZE - 4u) break;        /* reported by packet_at above */
+            prev_addr = addr; prev_tag = tag; addr = next; nodes++;
+            hdr = (const uint32_t *)(uintptr_t)(hi | next); tag = *hdr; n = tag >> 24;
+        }
         if (n) {
             if (!packet_at(addr, base, hi, n)) { de_log("[gpu] packet at %08x (%u words) runs outside guest RAM", (unsigned)addr, (unsigned)n); return; }
             const uint32_t faults_before = g_packet_faults;

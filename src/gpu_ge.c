@@ -1,5 +1,5 @@
 /* gpu_ge.c - primitives -> Graphics Engine.  The PSX screen (640x240 etc.) is mapped by the GE's own projection/viewport matrices to
- * the 480x272 display, the draw offset is the view matrix, the draw area is the scissor, textures are sampled in place from the image store and
+ * the 480x272 display, the draw offset is the view matrix, the draw area is the scissor, textures are composed pages (gpu_images.c) and
  * semi-transparency uses the GE blend unit with fixed factors.  Vertices are batched per state and sent as one draw call.
  * @service gpu */
 #include "perf.h"
@@ -12,11 +12,10 @@
 #include <malloc.h>
 #include <string.h>
 
-typedef struct { uint16_t u, v; uint32_t color; int16_t x, y, z, pad; } GeVertex;      /* GU_TEXTURE_16BIT | GU_COLOR_8888 | GU_VERTEX_16BIT */
 #define VTYPE        (GU_TEXTURE_16BIT | GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_3D)
 #define SCREEN_W     480
 #define SCREEN_H     272
-#define BATCH_CAP    3000
+#define BATCH_CAP    30000
 #define POOL_BYTES   (1u << 19)
 #define LIST_WORDS   65536
 #define FRAME_STRIDE 512
@@ -25,18 +24,16 @@ typedef struct { uint16_t u, v; uint32_t color; int16_t x, y, z, pad; } GeVertex
 static unsigned int g_list[LIST_WORDS] __attribute__((aligned(64)));
 static GeVertex *g_pool;
 static uint32_t  g_pool_used;
-static GeVertex  g_batch[BATCH_CAP];
-static int       g_n, g_batch_prim;                        /* prim: 0 triangles, 1 lines */
-static GpuDrawState g_batch_state;
+static int       g_n;                                      /* vertices of the open batch, written straight into the pool */
+static uint32_t  g_key;
 static struct { int x0, y0, x1, y1, offx, offy, w, h; } R = { 0, 0, 639, 239, 0, 0, 640, 240 };
-static int g_view_dirty = 1, g_overflow_logged, g_unmapped;
+static int g_view_dirty = 1, g_overflow_logged;
 static float g_proj[16] __attribute__((aligned(16))), g_view[16] __attribute__((aligned(16))), g_model[16] __attribute__((aligned(16)));
 
-/* GE state already sent in this list: a draw that needs the same state sends nothing (sceGu* calls and TexFlush are the per-batch cost) */
-typedef struct { int valid, img, px, py, mode, clut_x, clut_y; uint32_t epoch; const void *pix, *clut; int psm, w, h, stride, entries; } BoundTexture;
-static BoundTexture g_bound;
-static int g_blend_state = -2, g_tex_enabled = -1, g_texfunc_set;           /* blend: -1 off, 0..3 abr */
-static void state_forget(void) { g_bound.valid = 0; g_blend_state = -2; g_tex_enabled = -1; g_texfunc_set = 0; }
+/* GE state already sent in this list: a draw that needs the same state sends nothing */
+static const void *g_bound_page, *g_bound_clut;
+static int g_bound_mode = -1, g_blend_state = -2, g_tex_enabled = -1, g_texfunc_set;           /* blend: -1 off, 0..3 abr */
+static void state_forget(void) { g_bound_page = 0; g_bound_clut = 0; g_bound_mode = -1; g_blend_state = -2; g_tex_enabled = -1; g_texfunc_set = 0; }
 static int g_draw_slot;                                    /* frame buffer (0..2, FRAME_BYTES apart in VRAM) the GE draws into */
 static void start_list(void) { sceGuStart(GU_DIRECT, g_list); g_view_dirty = 1; state_forget(); sceGuDrawBufferList(GU_PSM_8888, (void *)(uintptr_t)(g_draw_slot * FRAME_BYTES), FRAME_STRIDE); }
 
@@ -103,42 +100,78 @@ static void texture_state(int on)
     g_tex_enabled = on;
 }
 
-static int bind_texture(const GpuDrawState *s)
+static void bind_texture(const void *page, int mode, const void *clut)
 {
-    const uint32_t epoch = images_epoch();
-    BoundTexture *c = &g_bound;
+    int changed = 0;
     texture_state(1);
-    if (c->valid && c->epoch == epoch && c->img == s->img && c->px == s->page.px && c->py == s->page.py && c->mode == s->page.mode &&
-        (s->page.mode == 2 || (c->clut_x == s->clut_x && c->clut_y == s->clut_y))) return 0;       /* identical binding already in the GE */
-    TexBinding b;
-    if (texture_prepare(&s->page, s->clut_x, s->clut_y, s->img, &b)) return -1;
-    const int same_tex = c->valid && c->epoch == epoch && c->pix == b.pixels && c->psm == b.psm && c->w == b.w && c->h == b.h && c->stride == b.stride;
-    const int same_clut = same_tex && c->clut == b.clut && c->entries == b.clut_entries;
-    if (!same_tex) {
-        sceGuTexMode(b.psm, 0, 0, 0);
-        sceGuTexImage(0, b.w, b.h, b.stride, b.pixels);
-        sceGuTexScale(1024.0f / (float)b.w, 1024.0f / (float)b.h);                              /* vertex u,v are texel << 5 */
+    if (page != g_bound_page || mode != g_bound_mode) {
+        sceGuTexMode(mode == 0 ? GU_PSM_T4 : mode == 1 ? GU_PSM_T8 : GU_PSM_5551, 0, 0, 0);
+        sceGuTexImage(0, 256, 256, 256, page);
+        sceGuTexScale(128.0f, 128.0f);                       /* vertex u,v are texels: 32768 / 256 */
+        g_bound_page = page; g_bound_mode = mode; changed = 1;
     }
-    if (!same_clut && b.clut) { sceGuClutMode(GU_PSM_5551, 0, 0xff, 0); sceGuClutLoad(b.clut_entries / 8, b.clut); }
+    if (clut && clut != g_bound_clut) { sceGuClutMode(GU_PSM_5551, 0, 0xff, 0); sceGuClutLoad(mode == 0 ? 2 : 32, clut); g_bound_clut = clut; changed = 1; }
     if (!g_texfunc_set) { sceGuSendCommandi(201, GU_TFX_MODULATE | (GU_TCC_RGBA << 8) | (1 << 16)); g_texfunc_set = 1; }   /* texture * vertex colour * 2: 0x80 is neutral, as on the console */
-    if (!same_tex || !same_clut) sceGuTexFlush();
-    *c = (BoundTexture){ 1, s->img, s->page.px, s->page.py, s->page.mode, s->clut_x, s->clut_y, epoch, b.pixels, b.clut, b.psm, b.w, b.h, b.stride, b.clut_entries };
-    return 0;
+    if (changed) sceGuTexFlush();
 }
 
-static void flush_inner(void);
 /* GE probe (profiling frames only): run the list so far on its own and time it; area = sum of triangle areas / line lengths in console pixels */
-static void probe_batch(const GpuDrawState *s, const GeVertex *v, int n, int line)
+static void probe_batch(uint32_t key, const GeVertex *v, int n)
 {
+    const int line = (key & GE_LINE) != 0;
     uint32_t px = 0;
-    if (line) for (int i = 0; i + 1 < n; i += 2) { const int dx = v[i + 1].x - v[i].x, dy = v[i + 1].y - v[i].y; px += (uint32_t)((dx < 0 ? -dx : dx) > (dy < 0 ? -dy : dy) ? (dx < 0 ? -dx : dx) : (dy < 0 ? -dy : dy)); }
-    else for (int i = 0; i + 2 < n; i += 3) { const int a = (v[i + 1].x - v[i].x) * (v[i + 2].y - v[i].y) - (v[i + 2].x - v[i].x) * (v[i + 1].y - v[i].y); px += (uint32_t)(a < 0 ? -a : a) >> 1; }
+#define VX(i) ((int16_t)v[i].xy)
+#define VY(i) ((int16_t)(v[i].xy >> 16))
+    if (line) for (int i = 0; i + 1 < n; i += 2) { const int dx = VX(i + 1) - VX(i), dy = VY(i + 1) - VY(i); px += (uint32_t)((dx < 0 ? -dx : dx) > (dy < 0 ? -dy : dy) ? (dx < 0 ? -dx : dx) : (dy < 0 ? -dy : dy)); }
+    else for (int i = 0; i + 2 < n; i += 3) { const int a = (VX(i + 1) - VX(i)) * (VY(i + 2) - VY(i)) - (VX(i + 2) - VX(i)) * (VY(i + 1) - VY(i)); px += (uint32_t)(a < 0 ? -a : a) >> 1; }
+#undef VX
+#undef VY
     const uint32_t t0 = sceKernelGetSystemTimeLow();
     sceGuFinish(); sceGuSync(0, 0);
     const uint32_t us = sceKernelGetSystemTimeLow() - t0;
     start_list();
-    const PerfGeBatch pb = { us, (uint32_t)n, px, PERF_CAT(s->textured, s->page.mode, s->semi, s->abr, line), (uint16_t)(s->page.px | s->page.py << 4 | s->page.mode << 8), s->clut_x, s->clut_y };
+    const int mode = (key >> GE_MODE_SHIFT) & 3, clut = key >> GE_CLUT_SHIFT;
+    const PerfGeBatch pb = { us, (uint32_t)n, px, PERF_CAT(key & GE_TEXTURED, mode, (key >> 1) & 1, (key >> GE_ABR_SHIFT) & 3, line),
+                             (uint16_t)(((key >> GE_PX_SHIFT) & 15) | (((key >> GE_PY_SHIFT) & 3) << 4) | (mode << 8)), (uint16_t)((clut & 63) * 16), (uint16_t)((clut >> 6) & 1023) };
     perf_ge_batch(&pb);
+}
+/* sceGuDrawArray moves the GE's stall address (a kernel call) on every draw.  Queue the same commands without that, and let every 16th draw go
+ * through sceGuDrawArray so the GE keeps running alongside the CPU; sceGuFinish releases whatever is left. */
+static void draw(int prim, int n, const GeVertex *mem)
+{
+    static unsigned queued;
+    if (!(++queued & 15u)) { sceGuDrawArray(prim, VTYPE, n, 0, mem); return; }
+    sceGuSendCommandi(18, VTYPE);                                       /* VERTEX_TYPE */
+    sceGuSendCommandi(16, (((uintptr_t)mem) >> 8) & 0xf0000);           /* BASE */
+    sceGuSendCommandi(1, (uintptr_t)mem & 0xffffff);                    /* VADDR */
+    sceGuSendCommandi(4, (prim << 16) | n);                             /* PRIM */
+}
+static void flush_inner(void)
+{
+    const uint32_t key = g_key;
+    const int n = g_n, textured = key & GE_TEXTURED, mode = (key >> GE_MODE_SHIFT) & 3;
+    GeVertex *mem = (GeVertex *)((uint8_t *)g_pool + g_pool_used);
+    g_n = 0;
+    const void *page = 0, *clut = 0;
+    if (textured) {                                          /* first: composing a page may queue transfers or restart the list */
+        page = texture_page((key >> GE_PX_SHIFT) & 15, (key >> GE_PY_SHIFT) & 3, mode);
+        if (!page) return;
+        if (mode != 2) {
+            const int c = key >> GE_CLUT_SHIFT;
+            clut = texture_clut((c & 63) * 16, (c >> 6) & 1023, mode == 0 ? 16 : 256);
+            if (!clut) return;
+        }
+        perf_count(PC_TEX_BIND, 1);
+    }
+    if (g_view_dirty) update_view();
+    const uint32_t bytes = (uint32_t)n * sizeof(GeVertex);
+    g_pool_used += bytes;
+    sceKernelDcacheWritebackRange(mem, bytes);
+    if (textured) bind_texture(page, mode, clut); else texture_state(0);
+    if (key & GE_SEMI) blend_mode((key >> GE_ABR_SHIFT) & 3); else blend_off();
+    perf_count(PC_DRAW_CALL, 1);
+    draw(key & GE_LINE ? GU_LINES : GU_TRIANGLES, n, mem);
+    if (g_perf_geprobe) probe_batch(key, mem, n);
 }
 static void flush(void)
 {
@@ -147,87 +180,48 @@ static void flush(void)
     flush_inner();
     perf_leave(perf_prev);
 }
-static void flush_inner(void)
-{
-    if (g_view_dirty) update_view();
-    const uint32_t bytes = (uint32_t)g_n * sizeof(GeVertex);
-    if (g_pool_used + bytes > POOL_BYTES) {
-        if (!g_overflow_logged) { de_log("[ge] vertex pool exhausted (%u of %u bytes used, batch needs %u) - primitives dropped until the next frame", (unsigned)g_pool_used, (unsigned)POOL_BYTES, (unsigned)bytes); g_overflow_logged = 1; }
-        g_n = 0; return;
-    }
-    perf_count(PC_DRAW_CALL, 1);
-    GeVertex *mem = (GeVertex *)((uint8_t *)g_pool + g_pool_used);
-    memcpy(mem, g_batch, bytes); g_pool_used += bytes;
-    sceKernelDcacheWritebackRange(mem, bytes);
-    const GpuDrawState *s = &g_batch_state;
-    const int prim = g_batch_prim ? GU_LINES : GU_TRIANGLES;
-    const int probe = g_perf_geprobe, probe_verts = g_n, probe_line = g_batch_prim;
-    if (!s->textured) {
-        texture_state(0);
-        if (s->semi) blend_mode(s->abr); else blend_off();
-        sceGuDrawArray(prim, VTYPE, g_n, 0, mem);
-    } else if (!bind_texture(s)) {                        /* textured: one pass, the GE reads texels and palette in place */
-        if (s->semi) blend_mode(s->abr); else blend_off();
-        sceGuDrawArray(prim, VTYPE, g_n, 0, mem);
-    }
-    if (probe) probe_batch(s, mem, probe_verts, probe_line);
-    g_n = 0;
-}
-
-/* -1 = same batch, else the PerfWhy of the first difference */
-static int state_break(const GpuDrawState *a, const GpuDrawState *b)
-{
-    if (a->textured != b->textured) return PW_TEXTURED;
-    if (a->semi != b->semi || (a->semi && a->abr != b->abr)) return PW_BLEND;
-    if (!a->textured) return -1;
-    /* Only what changes the GE binding breaks a batch.  u/v offsets and the texture window are already baked into each vertex, and the offset is
-     * fixed by (image, page), so they never need a break of their own. */
-    if (a->img != b->img) return PW_TEX_IMAGE;
-    if (a->page.px != b->page.px || a->page.py != b->page.py || a->page.mode != b->page.mode) return PW_TEX_PAGE;
-    if (a->page.mode != 2 && (a->clut_x != b->clut_x || a->clut_y != b->clut_y)) return PW_TEX_CLUT;
-    return -1;
-}
 static void flush_why(int why) { if (g_n) { perf_why((PerfWhy)why); flush(); } }
 
-static inline int window_coord(int c, int mask, int off) { return mask ? ((c & ~(mask * 8)) | ((off & mask) * 8)) : c; }
-static void emit(const GpuDrawState *s0, int prim, const GpuVertex *const *v, int count)
+static int key_break(uint32_t a, uint32_t b)
 {
-    GpuDrawState s = *s0;
-    s.img = -1; s.u_off = 0; s.v_off = 0;
-    if (s.textured && prim == 0) {
-        const TexPage *p = &s.page;
-        if (texture_locate(p, window_coord(v[0]->u, p->win_mask_x, p->win_off_x), window_coord(v[0]->v, p->win_mask_y, p->win_off_y), &s.img, &s.u_off, &s.v_off)) {
-            if (g_unmapped++ < 4) de_log("[ge] textured primitive with no image under page %d,%d mode %d: skipped", p->px, p->py, p->mode);
-            return;                                                                    /* nothing was ever uploaded there: fully transparent */
-        }
-    }
-    if (g_n) {
-        const int why = prim != g_batch_prim ? PW_PRIM : g_n + count > BATCH_CAP ? PW_CAP : state_break(&s, &g_batch_state);
-        if (why >= 0) flush_why(why);
-    }
-    if (!g_n) { g_batch_state = s; g_batch_prim = prim; }
-    for (int i = 0; i < count; i++) {
-        GeVertex *o = &g_batch[g_n++];
-        int u = window_coord(v[i]->u, s.page.win_mask_x, s.page.win_off_x) + s.u_off, vv = window_coord(v[i]->v, s.page.win_mask_y, s.page.win_off_y) + s.v_off;
-        if (u < 0) u = 0; if (vv < 0) vv = 0; if (u > 1023) u = 1023; if (vv > 1023) vv = 1023;
-        o->u = (uint16_t)(u << 5); o->v = (uint16_t)(vv << 5);
-        o->color = 0xff000000u | v[i]->rgb;
-        o->x = v[i]->x; o->y = v[i]->y; o->z = 0; o->pad = 0;
-    }
+    const uint32_t d = a ^ b;
+    if (d & GE_LINE) return PW_PRIM;
+    if (d & GE_TEXTURED) return PW_TEXTURED;
+    if (d & (GE_SEMI | (3u << GE_ABR_SHIFT))) return PW_BLEND;
+    if (d & 0xffffu) return PW_TEX_PAGE;
+    return PW_TEX_CLUT;
 }
-void gpu_ge_triangle(const GpuDrawState *s, const GpuVertex *a, const GpuVertex *b, const GpuVertex *c)
-{ const int p = perf_enter(PB_GE_BUILD); const GpuVertex *v[3] = { a, b, c }; emit(s, 0, v, 3); perf_count(PC_TRIANGLE, 1); perf_leave(p); }
-void gpu_ge_quad(const GpuDrawState *s, const GpuVertex *q)          /* q[0..3]: triangles (0,1,2) and (1,2,3), one batch check */
-{ const int p = perf_enter(PB_GE_BUILD); const GpuVertex *v[6] = { &q[0], &q[1], &q[2], &q[1], &q[2], &q[3] }; emit(s, 0, v, 6); perf_count(PC_TRIANGLE, 2); perf_leave(p); }
-void gpu_ge_line(const GpuDrawState *s, const GpuVertex *a, const GpuVertex *b)
-{ const int p = perf_enter(PB_GE_BUILD); const GpuVertex *v[2] = { a, b }; emit(s, 1, v, 2); perf_count(PC_LINE, 1); perf_leave(p); }
+GeVertex *gpu_ge_reserve(uint32_t key, int count)
+{
+    if (g_n && (key != g_key || g_n + count > BATCH_CAP)) flush_why(key != g_key ? key_break(key, g_key) : PW_CAP);
+    if (g_pool_used + (uint32_t)(g_n + count) * sizeof(GeVertex) > POOL_BYTES) {
+        if (!g_overflow_logged) { de_log("[ge] vertex pool exhausted (%u bytes) - primitives dropped until the next frame", (unsigned)POOL_BYTES); g_overflow_logged = 1; }
+        return 0;
+    }
+    g_key = key;
+    GeVertex *o = (GeVertex *)((uint8_t *)g_pool + g_pool_used) + g_n;
+    g_n += count;
+    perf_count(key & GE_LINE ? PC_LINE : PC_TRIANGLE, key & GE_LINE ? 1 : count / 3);
+    return o;
+}
+
+void gpu_ge_sync(void) { sceGuFinish(); sceGuSync(0, 0); start_list(); }
+void gpu_ge_copy(const void *src, int sx, int src_stride, void *dst, int dx, int dst_stride, int w, int h)
+{
+    if (sceGuCheckList() > LIST_WORDS / 2) gpu_ge_sync();       /* many uploads between two presents (scene loads) */
+    sceGuCopyImage(GU_PSM_5551, sx, 0, w, h, src_stride, (void *)src, dx, 0, dst_stride, dst);
+    sceGuTexSync();
+    g_bound_page = 0;                                          /* texels changed: rebind and TexFlush */
+}
 
 void gpu_ge_fill(int x, int y, int w, int h, uint32_t rgb)
 {
-    GpuDrawState s; memset(&s, 0, sizeof s);
-    const int x0 = x - R.offx, y0 = y - R.offy, x1 = x0 + w, y1 = y0 + h;           /* fills use absolute VRAM coordinates */
-    GpuVertex a = { x0, y0, 0, 0, 0, 0, rgb }, b = { x1, y0, 0, 0, 0, 0, rgb }, c = { x0, y1, 0, 0, 0, 0, rgb }, d = { x1, y1, 0, 0, 0, 0, rgb };
-    gpu_ge_triangle(&s, &a, &b, &c); gpu_ge_triangle(&s, &b, &c, &d);
+    GeVertex *o = gpu_ge_reserve(0, 6);
+    if (!o) return;
+    const int x0 = x - R.offx, y0 = y - R.offy;           /* fills use absolute VRAM coordinates */
+    const uint32_t l = (uint16_t)x0, r = (uint16_t)(x0 + w), t = (uint32_t)(uint16_t)y0 << 16, b = (uint32_t)(uint16_t)(y0 + h) << 16, c = 0xff000000u | rgb;
+    o[0] = (GeVertex){ 0, c, l | t, 0 }; o[1] = o[3] = (GeVertex){ 0, c, r | t, 0 };
+    o[2] = o[4] = (GeVertex){ 0, c, l | b, 0 }; o[5] = (GeVertex){ 0, c, r | b, 0 };
 }
 
 void gpu_ge_set_area(int x0, int y0, int x1, int y1)
@@ -260,7 +254,7 @@ void gpu_ge_present(void)
     g_draw_slot = (g_draw_slot + 1) % 3;
     perf_leave(perf_prev);
     perf_prev = perf_enter(PB_GE);
-    g_pool_used = 0; g_overflow_logged = 0; g_unmapped = 0;
+    g_pool_used = 0; g_overflow_logged = 0;
     images_new_frame();
     start_list();
     perf_leave(perf_prev);

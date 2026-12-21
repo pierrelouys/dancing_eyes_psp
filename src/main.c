@@ -10,6 +10,7 @@
 #include <string.h>
 #include <unistd.h>
 #include "rom.h"
+#include "sound_sas.h"
 #include "loader.h"
 #include "memory_meter.h"
 #include "de_log.h"
@@ -59,6 +60,7 @@ int main(int argc, char **argv)
     DE_STEP("load + relocate the original game image");
     if (loader_load()) fatal(loader_error());
     memory_meter_start();
+    if (sound_sas_start()) de_log("[main] sound driver did not start");
     perf_start(sceKernelGetThreadId());
     DE_STEP("enter the game's boot code natively");
     const int rc = loader_run_boot();                       /* returns only if the game itself returns */

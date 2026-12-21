@@ -141,6 +141,7 @@ GameMatrix *gte_native_compose_matrix(const GameMatrix *a, const GameMatrix *b, 
 #include "gte_fast.h"
 #include "reloc_apply.h"
 #include "gte_vertex_pipeline_inl.h"
+#include "gte_vertex_float_inl.h"
 #include "gte_light_pipeline_inl.h"
 
 #define CMD_RTPS 0x4a180001u
@@ -163,11 +164,13 @@ void gte_native_transform_vertex_triples(const uint32_t *src, uint32_t *sz_out, 
     uint32_t *sxy_out = (uint32_t *)PSP_SCRATCHPAD;
     const int32_t total = ((count + 2) / 3) * 3;
     const uint32_t old_sz3 = gr(R_SZ3);
+    const int32_t fast = total - 3;
+    if (fast) { float_setup_load(); for (int32_t v = 0; v < fast; v++) float_transform(src + 2 * v, sxy_out + v, sz_out + v); }
     projection_setup setup; projection_setup_load(&setup);
     projected_vertex pv; uint32_t group_flags = 0;
-    const uint32_t *next = src;
+    const uint32_t *next = src + 2 * fast;
     vertex_products_start(next[0], next[1]); next += 2;
-    for (int32_t v = 0; v < total; v++) {
+    for (int32_t v = fast; v < total; v++) {
         int32_t k[3];
         vertex_products_finish(k);
         if (v + 1 < total) { vertex_products_start(next[0], next[1]); next += 2; }
@@ -197,13 +200,19 @@ static inline __attribute__((always_inline)) void project_and_fade(const uint32_
     uint32_t sxy_ring[3] = { gr(R_SXY0), gr(R_SXY1), gr(R_SXY2) };
     uint32_t sz_ring[4] = { gr(R_SZ0), gr(R_SZ1), gr(R_SZ2), gr(R_SZ3) };
     uint32_t rgb_ring[3] = { gr(R_RGB0), gr(R_RGB1), gr(R_RGB2) };
+    const int32_t fast = count > 4 ? count - 4 : 0;
+    if (fast) {
+        float_setup_load();
+        for (int32_t v = 0; v < fast; v++, src += 2, sp_col += 2, out += 2, ir0 += 2)
+            float_project_fade(src, sp_col, out, (int16_t)(use_table ? (int32_t)(*ir0_table++ << 4) : ir0));
+    }
     projection_setup setup; projection_setup_load(&setup);
     projected_vertex pv;
     int32_t last_mac[3] = {0, 0, 0}, last_out[3] = {0, 0, 0}, last_fc[3] = {0, 0, 0}, last_ir0 = 0;
     uint32_t last_flags = 0;
     const uint32_t *next = src;
     vertex_products_start(next[0], next[1]); next += 2;
-    for (int32_t rem = count; rem > 0; rem--) {
+    for (int32_t rem = count - fast; rem > 0; rem--) {
         int32_t k[3];
         vertex_products_finish(k);
         if (rem > 1) { vertex_products_start(next[0], next[1]); next += 2; }
@@ -445,17 +454,17 @@ void gte_native_light_colors_tinted(const uint32_t *src, uint32_t count, const u
  * of the others = 8 points) and returns 1 when every point lies beyond the same screen edge (x < 0, x >= 640, y < 0 or y >= 240), else 0. */
 int gte_native_box_outside_screen(const uint32_t *v)
 {
-    projection_setup setup; projection_setup_load(&setup);
-    const uint32_t old_sz3 = gr(R_SZ3);
     uint32_t sxy[9], zs[9];
+    float_setup_load();
+    for (int i = 0; i < 6; i++) float_transform(v + 2 * i, &sxy[i], &zs[i]);
+    projection_setup setup; projection_setup_load(&setup);
     projected_vertex pv; uint32_t group_flags = 0;
-    vertex_products_start(v[0], v[1]);
-    for (int i = 0; i < 9; i++) {                                   /* vertex i+1 products run on the VFPU while vertex i finishes on the ALU */
+    vertex_products_start(v[12], v[13]);
+    for (int i = 6; i < 9; i++) {                                   /* vertex i+1 products run on the VFPU while vertex i finishes on the ALU */
         int32_t k[3];
         vertex_products_finish(k);
         if (i < 8) vertex_products_start(v[2 * i + 2], v[2 * i + 3]);
-        if (i >= 6) { project_vertex(k, &setup, 1, &pv); group_flags |= pv.fl; }
-        else project_vertex(k, &setup, 0, &pv);
+        project_vertex(k, &setup, 1, &pv); group_flags |= pv.fl;
         sxy[i] = pv.sxy; zs[i] = pv.z;
     }
     /* registers the original leaves behind: the last group's V0..V2 are still loaded (vertices 6..8), FIFOs, last vertex' MAC/IR/IR0/MAC0, FLAG of group 3 */
@@ -468,7 +477,6 @@ int gte_native_box_outside_screen(const uint32_t *v)
     gw(R_IR1, (uint32_t)pv.ir[0]); gw(R_IR2, (uint32_t)pv.ir[1]); gw(R_IR3, (uint32_t)pv.ir[2]);
     if (group_flags & 0x7f87e000u) group_flags |= 0x80000000u;
     gw(R_CFLAG, group_flags);
-    (void)old_sz3;
     int all_left = 1, all_right = 1, all_above = 1, all_below = 1;
     for (int i = 1; i < 9; i++) {
         const int32_t x = (int16_t)sxy[i], y = (int32_t)sxy[i] >> 16;

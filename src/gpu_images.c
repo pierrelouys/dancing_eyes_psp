@@ -1,7 +1,7 @@
 /* gpu_images.c - native PSP image store.  There is no console VRAM mirror and no fixed texel pool: every GP0 A0 / DMA2 upload becomes an image
  * record whose texels sit in their own partition block (the game reuses its upload buffer while the texture stays live), a VRAM copy is an
- * alias into the source image's block, and a fill is a colour record.  A draw finds the newest image under its texture page and the GE
- * samples it in place, so 4/8-bit textures are never expanded.  Blocks are freed a frame after their last image is superseded.  CLUTs are
+ * alias into the source image's block, and a fill is a colour record.  A texture page that is drawn from is composed once in main RAM by
+ * GE block transfers (see "texture pages" below); 4/8-bit textures are never expanded.  Blocks are freed a frame after their last image is superseded.  CLUTs are
  * read by the GE in place from the palette rows (each row made opaque once, in place: bit 15 set on non-zero entries).  15-bit pages are sampled in place too: the image's own
  * block is converted once (0x0000 stays transparent, every other texel gets bit 15 = opaque), there is no window or conversion buffer.  @service gpu */
 #include "perf.h"
@@ -141,7 +141,44 @@ static uint32_t gather_rect(uint16_t *out, int ostride, int hx, int hy, int w, i
     return sig;
 }
 
+/* Console transparency is "texel == 0x0000"; every other texel is opaque, whatever its bit 15 (STP) says.  The GE reads bit 15 as alpha, so texel
+ * words and palette entries get bit 15 set when any of their low 15 bits is set.  In place, two texels per word, idempotent (aliases of one block may
+ * all convert), no side buffer. */
+static void make_opaque(uint16_t *p, int n)
+{
+    if (((uintptr_t)p & 2) && n > 0) { p[0] = p[0] ? (uint16_t)(p[0] | 0x8000) : 0; p++; n--; }
+    uint32_t *wp = (uint32_t *)p;
+    for (int i = n >> 1; i > 0; i--, wp++) { const uint32_t x = *wp; *wp = x | (((((x & 0x7fff7fffu) + 0x7fff7fffu) | x)) & 0x80008000u); }
+    if (n & 1) { uint16_t *t = p + n - 1; *t = *t ? (uint16_t)(*t | 0x8000) : 0; }
+}
+static void image_convert_15bit(Image *m)
+{
+    for (int r = 0; r < m->h; r++) make_opaque(image_row(m, m->y + r), m->w);
+    sceKernelDcacheWritebackRange(image_row(m, m->y), (uint32_t)m->h * m->stride * 2);
+    m->conv15 = 1;
+}
+/* Console transparency is "texel == 0x0000"; every other palette entry is opaque whatever its bit 15 (STP) says, but the GE reads bit 15 as alpha.
+ * Each palette row gets bit 15 set on its non-zero entries IN PLACE (its own image block, no buffer, no slot), once per upload of its image
+ * (key: row address + image sequence; a table collision only repeats the idempotent conversion).  Two entries per word.  Timed for the profiler. */
+typedef struct { const uint16_t *row; uint32_t seq; uint16_t n; } PaletteDone;
+static PaletteDone g_pal_done[512];
+static void palette_make_opaque(const Image *cm, uint16_t *pal, int n)
+{
+    PaletteDone *d = &g_pal_done[((uintptr_t)pal >> 5) & 511];
+    if (d->row == pal && d->seq == cm->seq && d->n >= n) return;
+    const uint32_t t0 = sceKernelGetSystemTimeLow();
+    uint16_t *p = pal; int k = n;
+    if (((uintptr_t)p & 2) && k > 0) { p[0] = p[0] ? (uint16_t)(p[0] | 0x8000) : 0; p++; k--; }
+    uint32_t *wp = (uint32_t *)p;
+    for (int i = k >> 1; i > 0; i--, wp++) { const uint32_t x = *wp; *wp = x | (((((x & 0x7fff7fffu) + 0x7fff7fffu) | x)) & 0x80008000u); }
+    if (k & 1) { uint16_t *t = p + k - 1; *t = *t ? (uint16_t)(*t | 0x8000) : 0; }
+    sceKernelDcacheWritebackRange(pal, (uint32_t)n * 2);
+    *d = (PaletteDone){ pal, cm->seq, (uint16_t)n };
+    perf_clut_note((uint32_t)n, sceKernelGetSystemTimeLow() - t0);
+}
+
 /* ---- image creation ---- */
+static void pages_patch(const Image *m);
 static int image_new(int x, int y, int w, int h)
 {
     gpu_ge_flush();                                                           /* descriptors may be recycled: finish batched draws first */
@@ -160,6 +197,7 @@ static void image_commit(int slot)
         if (i != slot && o->live && o->x >= m->x && o->y >= m->y && o->x + o->w <= m->x + m->w && o->y + o->h <= m->y + m->h) image_release(o);
     }
     m->seq = ++g_seq; m->live = 1; index_add(slot); g_epoch++;
+    pages_patch(m);
 }
 
 /* LoadImage(rect, data): the texels are kept in their own 64-byte-aligned block (rows padded to 16 bytes), because the game reuses its buffer */
@@ -224,89 +262,89 @@ void vram_copy(int sx, int sy, int dx, int dy, int w, int h)
     image_commit(nid);
 }
 
-/* ---- texture binding ---- */
-static const int tex_per_halfword[3] = { 4, 2, 1 };
-int texture_locate(const TexPage *p, int u, int v, int16_t *img, int16_t *u_off, int16_t *v_off)
+const void *texture_clut(int clut_x, int clut_y, int n)   /* loaded by the GE straight from the palette row of its image */
 {
-    *u_off = 0; *v_off = 0; *img = -1;
-    const int tpw = tex_per_halfword[p->mode];
-    const int id = image_find(p->px * 64 + (u & 255) / tpw, p->py * 256 + (v & 255));
-    if (id < 0) return -1;
-    const Image *m = &g_img[id];
-    const int bc = p->px * 64 - m->x + m->lead, br = p->py * 256 - m->y;      /* bc: page origin as a halfword index from the aligned base */
-    *img = (int16_t)id;
-    *u_off = (int16_t)(bc >= 0 ? (bc - (bc & ~7)) * tpw : bc * tpw);
-    *v_off = (int16_t)(br >= 0 ? 0 : br);
-    return 0;
+    const int cid = image_find(clut_x, clut_y);
+    const Image *cm = cid >= 0 ? &g_img[cid] : 0;
+    if (!cm || cm->fill || clut_x + n > cm->x + cm->w || clut_y >= cm->y + cm->h) { if (!g_miss_logged++) de_log("[img] CLUT %d,%d x%d is not inside one image: draw skipped", clut_x, clut_y, n); return 0; }
+    uint16_t *pal = image_row(cm, clut_y) + (clut_x - cm->x);
+    palette_make_opaque(cm, pal, n);
+    return pal;
 }
 
-/* Console transparency is "texel == 0x0000"; every other texel is opaque, whatever its bit 15 (STP) says.  The GE reads bit 15 as alpha, so texel
- * words and palette entries get bit 15 set when any of their low 15 bits is set.  In place, two texels per word, idempotent (aliases of one block may
- * all convert), no side buffer. */
-static void make_opaque(uint16_t *p, int n)
-{
-    if (((uintptr_t)p & 2) && n > 0) { p[0] = p[0] ? (uint16_t)(p[0] | 0x8000) : 0; p++; n--; }
-    uint32_t *wp = (uint32_t *)p;
-    for (int i = n >> 1; i > 0; i--, wp++) { const uint32_t x = *wp; *wp = x | (((((x & 0x7fff7fffu) + 0x7fff7fffu) | x)) & 0x80008000u); }
-    if (n & 1) { uint16_t *t = p + n - 1; *t = *t ? (uint16_t)(*t | 0x8000) : 0; }
-}
-static void image_convert_15bit(Image *m)
-{
-    for (int r = 0; r < m->h; r++) make_opaque(image_row(m, m->y + r), m->w);
-    sceKernelDcacheWritebackRange(image_row(m, m->y), (uint32_t)m->h * m->stride * 2);
-    m->conv15 = 1;
-}
-/* Console transparency is "texel == 0x0000"; every other palette entry is opaque whatever its bit 15 (STP) says, but the GE reads bit 15 as alpha.
- * Each palette row gets bit 15 set on its non-zero entries IN PLACE (its own image block, no buffer, no slot), once per upload of its image
- * (key: row address + image sequence; a table collision only repeats the idempotent conversion).  Two entries per word.  Timed for the profiler. */
-typedef struct { const uint16_t *row; uint32_t seq; uint16_t n; } PaletteDone;
-static PaletteDone g_pal_done[512];
-static void palette_make_opaque(const Image *cm, uint16_t *pal, int n)
-{
-    PaletteDone *d = &g_pal_done[((uintptr_t)pal >> 5) & 511];
-    if (d->row == pal && d->seq == cm->seq && d->n >= n) return;
-    const uint32_t t0 = sceKernelGetSystemTimeLow();
-    uint16_t *p = pal; int k = n;
-    if (((uintptr_t)p & 2) && k > 0) { p[0] = p[0] ? (uint16_t)(p[0] | 0x8000) : 0; p++; k--; }
-    uint32_t *wp = (uint32_t *)p;
-    for (int i = k >> 1; i > 0; i--, wp++) { const uint32_t x = *wp; *wp = x | (((((x & 0x7fff7fffu) + 0x7fff7fffu) | x)) & 0x80008000u); }
-    if (k & 1) { uint16_t *t = p + k - 1; *t = *t ? (uint16_t)(*t | 0x8000) : 0; }
-    sceKernelDcacheWritebackRange(pal, (uint32_t)n * 2);
-    *d = (PaletteDone){ pal, cm->seq, (uint16_t)n };
-    perf_clut_note((uint32_t)n, sceKernelGetSystemTimeLow() - t0);
-}
+/* ---- texture pages ----
+ * The game uploads its textures as many small rects.  Sampling them where they lie costs one GE texture switch (and one draw call) per rect, so a
+ * page that is drawn from is composed once into a main-RAM buffer of its own (never VRAM) and every draw from that page shares it.  The GE does
+ * the copying (block transfer, in display-list order), so later uploads patch the page without the CPU touching texels or waiting. */
+typedef struct { uint16_t *pix; uint8_t px, py, mode; } Page;
+static Page g_page[3 * 4 * 16];
+static uint8_t g_page_used[3 * 4 * 16];          /* indices of allocated pages */
+static int g_pages;
 
-int texture_prepare(const TexPage *p, int clut_x, int clut_y, int img, TexBinding *out)
+static void page_blit(const Page *pg, const Image *m)
 {
-    const int perf_prev = perf_enter(PB_TEX);
-    perf_count(PC_TEX_BIND, 1);
-    int rc = 0;
-    out->clut = 0; out->clut_entries = 0; out->w = 256; out->h = 256;
-    if (img < 0 || !g_img[img].live) { rc = -1; goto done; }
-    {
-        Image *m = &g_img[img];
-        if (m->fill) { if (!g_fill_tex_logged++) de_log("[img] textured draw samples a fill image: skipped"); rc = -1; goto done; }
-        if (p->mode == 2) { if (!m->conv15) image_convert_15bit(m); }
-        else if (m->conv15 && !g_conflict_logged++) de_log("[img] image %d,%d %dx%d was converted for 15-bit use and is now sampled as palette data", m->x, m->y, m->w, m->h);
-        const int tpw = tex_per_halfword[p->mode];
-        const int bc = p->px * 64 - m->x + m->lead, br = p->py * 256 - m->y;
-        const int col = bc >= 0 ? (bc & ~7) : 0, row = br >= 0 ? br : 0;
-        const int u_off = bc >= 0 ? (bc - col) * tpw : bc * tpw;
-        out->pixels = (const uint16_t *)image_base(m) + (uint32_t)row * m->stride + col;
-        out->psm = p->mode == 0 ? GU_PSM_T4 : p->mode == 1 ? GU_PSM_T8 : GU_PSM_5551;
-        out->stride = m->stride * tpw;
-        out->w = u_off > 0 ? 512 : 256;
-        if (p->mode == 2) goto done;
-
-        const int n = p->mode == 0 ? 16 : 256;                                  /* the CLUT is loaded by the GE straight from the palette row of its image */
-        const int cid = image_find(clut_x, clut_y);
-        const Image *cm = cid >= 0 ? &g_img[cid] : 0;
-        if (!cm || cm->fill || clut_x + n > cm->x + cm->w || clut_y >= cm->y + cm->h) { if (!g_miss_logged++) de_log("[img] CLUT %d,%d x%d is not inside one image: draw skipped", clut_x, clut_y, n); rc = -1; goto done; }
-        uint16_t *pal = image_row(cm, clut_y) + (clut_x - cm->x);
-        palette_make_opaque(cm, pal, n);
-        out->clut = pal; out->clut_entries = n;
+    const int pw = 64 << pg->mode, y0 = pg->py * 256;
+    const int oy0 = m->y > y0 ? m->y : y0, oy1 = m->y + m->h < y0 + 256 ? m->y + m->h : y0 + 256;
+    if (oy0 >= oy1) return;
+    for (int rx = pg->px * 64; rx > pg->px * 64 - 2048; rx -= 1024) {          /* second pass: a 15-bit page at the right edge wraps to x 0 */
+        const int ox0 = m->x > rx ? m->x : rx, ox1 = m->x + m->w < rx + pw ? m->x + m->w : rx + pw;
+        if (ox0 >= ox1) continue;
+        uint16_t *dst = pg->pix + (oy0 - y0) * pw;
+        if (m->fill) {                                                          /* rare: a solid rect in texture memory */
+            gpu_ge_sync();
+            uint16_t *u = (uint16_t *)((uintptr_t)dst | 0x40000000u) + (ox0 - rx);
+            for (int y = oy0; y < oy1; y++, u += pw) for (int x = 0; x < ox1 - ox0; x++) u[x] = pg->mode == 2 && m->color ? (uint16_t)(m->color | 0x8000) : m->color;
+        } else {
+            const int sx = m->lead + (ox0 - m->x);
+            gpu_ge_copy(m->ext + (oy0 - m->y) * m->stride + (sx & ~7), sx & 7, m->stride, dst, ox0 - rx, pw, ox1 - ox0, oy1 - oy0);
+        }
     }
-done:
+}
+static void pages_patch(const Image *m)
+{
+    for (int i = 0; i < g_pages; i++) {
+        const Page *pg = &g_page[g_page_used[i]];
+        const int x0 = pg->px * 64, x1 = x0 + (64 << pg->mode), y0 = pg->py * 256;
+        if (m->y >= y0 + 256 || m->y + m->h <= y0) continue;
+        if (!(m->x < x1 && m->x + m->w > x0) && !(m->x < x1 - 1024)) continue;
+        if (pg->mode == 2 && !m->fill && !m->conv15) image_convert_15bit((Image *)m);
+        page_blit(pg, m);
+    }
+}
+static void page_compose(const Page *pg)          /* every live image over the page, oldest first */
+{
+    static uint16_t order[IMG_MAX];
+    int n = 0;
+    for (int i = 0; i < IMG_MAX; i++) if (g_img[i].live) {
+        int k = n++;
+        while (k && g_img[order[k - 1]].seq > g_img[i].seq) { order[k] = order[k - 1]; k--; }
+        order[k] = (uint16_t)i;
+    }
+    const int x0 = pg->px * 64, x1 = x0 + (64 << pg->mode), y0 = pg->py * 256;
+    for (int i = 0; i < n; i++) {
+        Image *m = &g_img[order[i]];
+        if (m->y >= y0 + 256 || m->y + m->h <= y0) continue;
+        if (!(m->x < x1 && m->x + m->w > x0) && !(m->x < x1 - 1024)) continue;
+        if (pg->mode == 2 && !m->fill && !m->conv15) image_convert_15bit(m);
+        page_blit(pg, m);
+    }
+}
+const void *texture_page(int px, int py, int mode)
+{
+    const int key = (mode * 4 + py) * 16 + px;
+    Page *pg = &g_page[key];
+    if (pg->pix) return pg->pix;
+    const int perf_prev = perf_enter(PB_TEX);
+    const uint32_t bytes = (uint32_t)(64 << mode) * 256u * 2u;
+    uint16_t *mem = gpu_partition_alloc("gpupage", bytes);
+    if (!mem) de_log("[img] out of memory for texture page %d,%d mode %d", px, py, mode);
+    else {
+        memset(mem, 0, bytes);                               /* never uploaded = transparent */
+        sceKernelDcacheWritebackInvalidateRange(mem, bytes);
+        *pg = (Page){ mem, (uint8_t)px, (uint8_t)py, (uint8_t)mode };
+        g_page_used[g_pages++] = (uint8_t)key;
+        page_compose(pg);
+    }
     perf_leave(perf_prev);
-    return rc;
+    return pg->pix;
 }
