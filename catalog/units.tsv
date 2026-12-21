@@ -1,0 +1,50 @@
+# unit	kind	tier	implemented	tested	routines	sites	shims
+loader	shim+service	loader/boot	1	1	879	13395	reloc,reloc:data
+hw:base	shim	M1_boot	1	1	48	204	hw:base:dev1fa0,hw:base:dev1fa1,hw:base:dev1fa2,hw:base:dev1fa3,hw:base:memctrl,hw:base:romwin
+hw:postport	shim	M1_boot	1	1	2	7	hw:postport:1f802041
+hw:memctrl	shim	M1_boot	1	1	2	7	hw:memctrl:1f801008,hw:memctrl:1f80100c,hw:memctrl:1f801010,hw:memctrl:1f801060
+bios:A0:3F	shim	M1_boot	1	1	2	2	bios:A0:3F
+hw:sharedram	shim	M2_sequence	1	0	21	67	hw:sharedram:1fa04000,hw:sharedram:1fa04026,hw:sharedram:1fa04100,hw:sharedram:1fa04102,hw:sharedram:1fa0417a,hw:sharedram:1fa04188,hw:sharedram:1fa04220,hw:sharedram:1fa04224,hw:sharedram:1fa042fe,hw:sharedram:1fa04482,hw:sharedram:1fa04484,hw:sharedram:1fa0448a,hw:sharedram:1fa0bd00,hw:sharedram:1fa0bd02,hw:sharedram:1fa0bd04,hw:sharedram:1fa0bd05,hw:sharedram:1fa0bd08,hw:sharedram:1fa0bd1e,hw:sharedram:1fa0bd20,hw:sharedram:1fa0bd26,hw:sharedram:1fa0bd28,hw:sharedram:1fa0be88,hw:sharedram:1fa0be8a,hw:sharedram:1fa0bea0
+hw:romwin	shim	M6_all	0	0	2	2	hw:romwin:1f000000,hw:romwin:1f150000
+hw:rombank	shim	M2_sequence	1	0	9	175	hw:rombank:1fa10020,hw:rombank:1fa10022,hw:rombank:1fa10024,hw:rombank:1fa10026,hw:rombank:1fa10028,hw:rombank:1fa1002a,hw:rombank:1fa1002c,hw:rombank:1fa1002e
+hw:keycus	shim	M2_sequence	1	0	3	24	hw:keycus:1fa20000,hw:keycus:1fa20001,hw:keycus:1fa20008,hw:keycus:1fa20010,hw:keycus:1fa20018
+gte:regs	shim	M2_sequence	0	0	50	378	gte:regs
+gte:NCLIP	shim	M2_sequence	0	0	7	31	gte:NCLIP
+gte:mem	shim	M2_sequence	0	0	35	252	gte:mem
+gte:RTPT	shim	M2_sequence	0	0	8	10	gte:RTPT
+gte:RTPS	shim	M2_sequence	0	0	3	3	gte:RTPS
+gte:INTPL	shim	M6_all	0	0	2	2	gte:INTPL
+gte:NCCS	shim	M2_sequence	0	0	7	7	gte:NCCS
+gte:DPCS	shim	M2_sequence	0	0	2	2	gte:DPCS
+gte:NCCT	shim	M6_all	0	0	4	4	gte:NCCT
+gte:MVMVA	shim	M2_sequence	0	0	6	14	gte:MVMVA
+gte:DPCT	shim	M2_sequence	0	0	1	1	gte:DPCT
+gte:OP	shim	M2_sequence	0	0	2	2	gte:OP
+cop0	shim	M6_all	1	0	2	4	cop0
+gte:AVSZ3	shim	M6_all	0	0	4	4	gte:AVSZ3
+gte:NCDS	shim	M6_all	0	0	2	2	gte:NCDS
+gte:NCDT	shim	M6_all	0	0	2	2	gte:NCDT
+bios:A0:19	shim	M2_sequence	1	0	1	1	bios:A0:19
+bios:A0:1B	shim	M2_sequence	1	0	1	1	bios:A0:1B
+bios:A0:17	shim	M2_sequence	1	0	1	1	bios:A0:17
+bios:A0:2F	shim	M2_sequence	1	0	1	1	bios:A0:2F
+bios:A0:15	shim	M6_all	1	0	1	1	bios:A0:15
+bios:A0:25	shim	M6_all	1	0	1	1	bios:A0:25
+bios:A0:2B	shim	M6_all	1	0	1	1	bios:A0:2B
+bios:A0:13	shim	M6_all	1	0	1	1	bios:A0:13
+bios:A0:49	shim	M6_all	1	0	1	1	bios:A0:49
+bios:C0:0A	shim	M2_sequence	1	0	1	1	bios:C0:0A
+sys:0	shim	M6_all	1	0	3	6	sys:0
+bios:A0:72	shim	M6_all	1	0	1	1	bios:A0:72
+bios:B0:19	shim	M6_all	1	0	1	1	bios:B0:19
+bios:B0:17	shim	M6_all	1	0	1	1	bios:B0:17
+copx	shim	M6_all	0	0	1	23	copx
+break:0	shim	M6_all	0	0	1	4	break:0
+break:1491d	shim	M6_all	0	0	1	1	break:1491d
+sys:1	shim	M6_all	0	0	1	1	sys:1
+interrupts	service	M1_boot	0	0	0	0	
+gpu	service	M1_boot	1	0	0	0	
+sound	service	M2_sequence	0	0	0	0	
+input	service	M2_sequence	0	0	0	0	
+savedata	service	M3_demo_play	0	0	0	0	
+decide:lui	decision	loader/boot	1	1	0	0	

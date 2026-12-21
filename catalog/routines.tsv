@@ -1,0 +1,1040 @@
+# addr	insn	kind	status	complete	native	auto	sites	shims_needed	missing	calls
+80008038	136	boot	patched	1	91	28	17	hw:base:memctrl,hw:memctrl:1f801008,hw:memctrl:1f80100c,hw:memctrl:1f801010,hw:memctrl:1f801060,hw:postport:1f802041,reloc,reloc:data		5
+80008258	2	alias	native	1	2	0	0			0
+80008260	26	alias	patched	1	23	3	0	reloc		1
+800082c8	2	alias	native	1	2	0	0			0
+800082d0	11	alias	patched	1	10	1	0	reloc		1
+800082fc	2	alias	native	1	2	0	0			0
+80008304	15	alias	native	1	15	0	0			0
+80008340	65	alias	patched	1	57	8	0	reloc		3
+80008444	5	alias	patched	1	4	1	0	reloc		1
+80008490	42	alias	patched	1	37	1	4	hw:base:memctrl,hw:postport:1f802041,reloc,reloc:data		0
+80008610	2	alias	native	1	2	0	0			0
+800087d0	3	alias	native	1	3	0	0			0
+800087e0	25	alias	patched	1	24	0	1	bios:A0:3F,reloc:data		0
+80010000	176	jal	patched	0	103	65	8	hw:base:dev1fa1,hw:sharedram:1fa0bd00,hw:sharedram:1fa0be88,reloc		38
+800102d4	2	ptr	native	1	2	0	0			0
+800102dc	2	jal	native	1	2	0	0			0
+800102f4	6	jal	patched	1	5	0	1	hw:base:dev1fa0		0
+8001030c	10	jal	patched	1	8	2	0	reloc		0
+80010334	29	jal	patched	1	26	1	2	hw:base:dev1fa0,reloc		1
+800103a8	19	jal	patched	1	17	1	1	hw:base:dev1fa0,reloc		1
+80010440	19	jal	patched	1	17	1	1	hw:base:dev1fa0,reloc		1
+8001048c	9	jal	patched	1	8	0	1	hw:base:dev1fa0		0
+800104b0	9	jal	patched	1	8	0	1	hw:base:dev1fa0		0
+800104d4	10	jal	patched	1	9	0	1	hw:base:dev1fa0		0
+800104fc	2	jal	native	1	2	0	0			0
+80010514	9	jal	patched	1	8	1	0	reloc		1
+80010540	9	jal	patched	1	8	1	0	reloc		1
+80010564	8	jal	patched	1	7	1	0	reloc		1
+800105a8	9	jal	patched	1	8	1	0	reloc		1
+800105cc	9	jal	patched	1	8	1	0	reloc		1
+800105f0	9	jal	patched	1	8	1	0	reloc		1
+80010614	9	jal	patched	1	8	1	0	reloc		1
+80010680	4	jal	patched	1	2	0	2	hw:base:dev1fa0,hw:sharedram:1fa04026		0
+80010690	9	jal	patched	1	8	1	0	reloc		1
+800106b4	33	jal	patched	1	26	7	0	reloc		2
+80010738	25	jal	patched	1	22	3	0	reloc		1
+8001079c	67	ptr	patched	1	48	13	6	hw:base:dev1fa0,hw:sharedram:1fa04220,reloc		3
+800108a8	15	jal	patched	1	11	4	0	reloc		2
+800108e4	4	jal	patched	1	3	1	0	reloc		0
+800108f4	29	jal	patched	1	24	5	0	reloc		2
+80010968	29	jal	patched	1	24	5	0	reloc		2
+800109dc	29	jal	patched	1	24	5	0	reloc		2
+80010a50	29	jal	patched	1	24	5	0	reloc		2
+80010b38	29	jal	patched	1	24	5	0	reloc		2
+80010c20	29	jal	patched	1	24	5	0	reloc		2
+80010c94	29	jal	patched	1	24	5	0	reloc		2
+80010d08	20	jal	patched	1	17	3	0	reloc		1
+80010da8	20	jal	patched	1	17	3	0	reloc		1
+80010df8	20	jal	patched	1	17	3	0	reloc		1
+80010e48	20	jal	patched	1	17	3	0	reloc		1
+80010e98	20	jal	patched	1	17	3	0	reloc		1
+80010ee8	20	jal	patched	1	17	3	0	reloc		1
+80010f38	20	jal	patched	1	17	3	0	reloc		1
+80010f88	20	jal	patched	1	17	3	0	reloc		1
+80010fd8	20	jal	patched	1	17	3	0	reloc		1
+80011028	20	jal	patched	1	17	3	0	reloc		1
+80011078	20	jal	patched	1	17	3	0	reloc		1
+800110c8	11	jal	patched	1	10	1	0	reloc		1
+800110f4	20	jal	patched	1	17	3	0	reloc		1
+8001119c	16	jal	patched	1	14	2	0	reloc		1
+800111dc	30	jal	patched	1	25	5	0	reloc		2
+80011254	24	jal	patched	1	21	3	0	reloc		1
+800112f4	16	jal	patched	1	14	2	0	reloc		1
+80011334	11	jal	patched	1	9	2	0	reloc		1
+80011360	11	jal	patched	1	9	2	0	reloc		1
+8001138c	11	jal	patched	1	9	2	0	reloc		1
+800113b8	11	jal	patched	1	9	2	0	reloc		1
+80011460	2	jal	native	1	2	0	0			0
+80011468	2	jal	native	1	2	0	0			0
+80011470	2	jal	native	1	2	0	0			0
+80011478	2	jal	native	1	2	0	0			0
+80011480	2	jal	native	1	2	0	0			0
+80011488	2	jal	native	1	2	0	0			0
+80011490	2	jal	native	1	2	0	0			0
+80011498	2	jal	native	1	2	0	0			0
+800114a0	2	jal	native	1	2	0	0			0
+800114a8	2	jal	native	1	2	0	0			0
+800114b0	2	jal	native	1	2	0	0			0
+800114b8	2	jal	native	1	2	0	0			0
+800114c0	2	jal	native	1	2	0	0			0
+800114c8	2	jal	native	1	2	0	0			0
+800114d0	2	jal	native	1	2	0	0			0
+800114d8	2	jal	native	1	2	0	0			0
+800114e0	2	jal	native	1	2	0	0			0
+800114f8	2	jal	native	1	2	0	0			0
+80011508	2	jal	native	1	2	0	0			0
+80011510	2	jal	native	1	2	0	0			0
+80011518	2	jal	native	1	2	0	0			0
+80011520	2	jal	native	1	2	0	0			0
+80011538	75	jal	patched	1	55	20	0	reloc		10
+8001167c	2	jal	native	1	2	0	0			0
+80011684	2	jal	native	1	2	0	0			0
+80011694	25	jal	patched	1	12	2	11	hw:base:dev1fa0,hw:sharedram:1fa04000,hw:sharedram:1fa04482,hw:sharedram:1fa04484,hw:sharedram:1fa0448a,reloc		0
+800116f8	21	jal	patched	1	19	2	0	reloc		1
+800118e0	256	ptr	patched	1	223	33	0	reloc		6
+80011ce0	26	dptr	patched	1	21	5	0	reloc		4
+80011d60	10	jal	patched	1	8	2	0	reloc		2
+80011d88	38	jal	patched	1	25	6	7	hw:base:dev1fa0,hw:base:dev1fa1,hw:sharedram:1fa0bd00,hw:sharedram:1fa0bd02,hw:sharedram:1fa0bd05,reloc		1
+80011e20	4	jal	patched	1	3	1	0	reloc		0
+80011e30	4	jal	patched	1	3	1	0	reloc		0
+80011ed4	43	jal	patched	0	30	3	10	hw:base:dev1fa1,hw:base:memctrl,hw:memctrl:1f801008,hw:memctrl:1f80100c,hw:memctrl:1f801010,hw:sharedram:1fa0be88,hw:sharedram:1fa0bea0,reloc		3
+80011f80	70	ptr	patched	1	42	28	0	reloc,reloc:data		2
+80012098	11	jal	patched	1	8	3	0	reloc		2
+800120c4	11	jal	patched	1	8	3	0	reloc		0
+800120f0	11	jal	patched	1	8	3	0	reloc		0
+8001211c	11	jal	patched	1	8	3	0	reloc		0
+80012148	11	jal	patched	1	8	3	0	reloc		0
+80012174	14	jal	patched	1	11	3	0	reloc		1
+800121ac	14	jal	patched	1	11	3	0	reloc		1
+800121e4	3	jal	patched	1	2	1	0	reloc,reloc:data		0
+800121f0	17	jal	patched	1	12	5	0	reloc		0
+80012234	10	jal	patched	1	8	2	0	reloc		0
+8001225c	6	jal	patched	1	4	2	0	reloc		0
+80012280	14	jal	patched	1	13	1	0	reloc		1
+800122b8	19	jal	patched	1	18	1	0	reloc		1
+80012304	27	jal	patched	1	24	3	0	reloc		1
+80012370	19	jal	patched	1	14	5	0	reloc		1
+800123bc	6	jal	patched	1	5	1	0	reloc		0
+800123d4	44	jal	patched	1	44	0	0	reloc:data		0
+80012484	35	jal	patched	1	33	2	0	reloc,reloc:data		0
+80012590	23	jal	patched	1	21	2	0	reloc		1
+800125ec	26	jal	patched	1	25	1	0	reloc		1
+80012654	25	jal	patched	1	24	1	0	reloc		1
+800126b8	5	jal	native	1	5	0	0			0
+800126cc	35	ptr	patched	1	31	4	0	reloc,reloc:data		1
+80012758	19	jal	patched	1	16	3	0	reloc,reloc:data		2
+800127a4	8	jal	patched	1	7	1	0	reloc		1
+800127c4	9	jal	patched	1	7	2	0	reloc		2
+800127f0	106	jal	patched	1	78	28	0	reloc		10
+80012998	35	jal	patched	1	28	7	0	reloc		2
+80012a24	15	jal	patched	1	11	4	0	reloc		0
+80012a60	28	jal	patched	1	23	5	0	reloc		2
+80012b24	4	jal	patched	1	3	1	0	reloc		0
+80012b4c	14	jal	native	1	14	0	0			0
+80012b84	3	jal	patched	1	2	1	0	reloc		0
+80012b90	3	jal	patched	1	2	1	0	reloc		0
+80012b9c	3	jal	patched	1	2	1	0	reloc		0
+80012ba8	3	jal	patched	1	2	1	0	reloc		0
+80012bb4	3	jal	patched	1	2	1	0	reloc		0
+80012bc0	3	jal	patched	1	2	1	0	reloc		0
+80012bcc	3	jal	patched	1	2	1	0	reloc		0
+80012bd8	3	jal	patched	1	2	1	0	reloc		0
+80012be4	19	jal	patched	1	10	9	0	reloc		0
+80012c30	257	jal	patched	1	206	51	0	reloc		5
+80013034	23	jal	patched	1	16	7	0	reloc		0
+800130a4	32	jal	patched	1	25	7	0	reloc		0
+80013124	19	jal	patched	1	14	5	0	reloc		0
+80013210	53	jal	patched	1	52	1	0	reloc		0
+800132e4	562	jal	patched	1	525	37	0	reloc,reloc:data		2
+80013bac	239	jal	patched	1	231	8	0	reloc		0
+80013f68	24	jal	patched	1	22	2	0	reloc		0
+80013fc8	79	jal	patched	1	68	11	0	reloc		4
+80014104	13	jal	patched	1	11	2	0	reloc		0
+80014138	4	jal	native	1	4	0	0			0
+80014148	4	jal	native	1	4	0	0			0
+80014158	4	jal	native	1	4	0	0			0
+80014168	4	jal	native	1	4	0	0			0
+80014190	3	ptr	native	1	3	0	0			0
+8001419c	5	ptr	native	1	5	0	0			0
+800141b0	6	jal	native	1	6	0	0			0
+800141c8	23	jal	patched	1	21	2	0	reloc		0
+80014224	5	jal	native	1	5	0	0			0
+80014238	13	jal	patched	1	12	1	0	reloc		0
+800142a0	63	jal	patched	1	60	3	0	reloc		3
+8001478c	63	jal	patched	1	60	3	0	reloc		3
+80014964	13	jal	patched	1	12	1	0	reloc		1
+80014c20	53	jal	patched	1	50	3	0	reloc		3
+80015060	32	jal	patched	1	29	3	0	reloc		3
+80015114	13	jal	patched	1	12	1	0	reloc		1
+80015260	12	jal	patched	1	10	2	0	reloc		1
+80015290	13	jal	patched	1	11	2	0	reloc		1
+800152c4	93	jal	patched	0	72	21	0	reloc		7
+80015438	72	jal	patched	0	59	13	0	reloc		7
+80015558	68	jal	patched	0	53	15	0	reloc		6
+80015668	108	jal	patched	0	93	15	0	reloc		9
+80015818	123	jal	patched	0	105	18	0	reloc		9
+80015a04	63	jal	patched	1	52	11	0	reloc		0
+80015b00	44	jal	patched	1	41	3	0	reloc		0
+80015bb0	19	jal	patched	1	18	1	0	reloc		0
+80015bfc	40	jal	patched	1	39	1	0	reloc		0
+80015d44	414	ptr	patched	0	356	58	0	reloc		22
+800163bc	47	ptr	patched	0	40	7	0	reloc		3
+80016478	110	jal	patched	0	75	35	0	reloc		14
+80016640	4	jal	blocked	0	2	0	2	hw:base:romwin,hw:romwin:1f000000	hw:romwin:1f000000	0
+80016650	84	jal	patched	1	47	11	26	hw:base:dev1fa1,hw:base:romwin,hw:rombank:1fa10020,hw:rombank:1fa10022,hw:rombank:1fa10024,hw:rombank:1fa10026,hw:rombank:1fa10028,hw:rombank:1fa1002a,hw:rombank:1fa1002c,hw:rombank:1fa1002e,reloc		2
+800167a0	161	jal	patched	1	93	26	42	hw:base:dev1fa1,hw:base:romwin,hw:rombank:1fa10020,hw:rombank:1fa10022,hw:rombank:1fa10024,hw:rombank:1fa10026,hw:rombank:1fa10028,hw:rombank:1fa1002a,hw:rombank:1fa1002c,hw:rombank:1fa1002e,reloc		3
+80016a24	89	jal	patched	1	50	13	26	hw:base:dev1fa1,hw:base:romwin,hw:rombank:1fa10020,hw:rombank:1fa10022,hw:rombank:1fa10024,hw:rombank:1fa10026,hw:rombank:1fa10028,hw:rombank:1fa1002a,hw:rombank:1fa1002c,hw:rombank:1fa1002e,reloc		3
+80016b88	34	jal	patched	1	25	9	0	reloc		2
+80016c10	10	jal	patched	1	5	5	0	reloc		0
+80016c38	20	jal	patched	1	16	4	0	reloc		4
+80016c88	17	jal	patched	1	14	3	0	reloc		3
+80016ccc	230	jal	patched	1	189	41	0	reloc		11
+80017064	109	jal	patched	1	81	28	0	reloc		7
+80017218	25	jal	patched	1	21	4	0	reloc		1
+8001727c	90	jal	patched	0	83	7	0	reloc		5
+800173f0	4	jal	blocked	0	2	0	2	hw:base:romwin,hw:romwin:1f150000	hw:romwin:1f150000	0
+80017400	120	jal	patched	1	74	13	33	hw:base:dev1fa1,hw:base:romwin,hw:rombank:1fa10020,hw:rombank:1fa10022,hw:rombank:1fa10024,hw:rombank:1fa10026,hw:rombank:1fa10028,hw:rombank:1fa1002a,hw:rombank:1fa1002c,hw:rombank:1fa1002e,reloc		3
+800175e0	58	jal	patched	1	33	9	16	hw:base:dev1fa1,hw:rombank:1fa10020,hw:rombank:1fa10022,hw:rombank:1fa10024,hw:rombank:1fa10026,hw:rombank:1fa10028,hw:rombank:1fa1002a,hw:rombank:1fa1002c,hw:rombank:1fa1002e,reloc		2
+800176c8	66	jal	patched	1	63	3	0	reloc		2
+800177d0	155	jal	patched	1	153	2	0	reloc		1
+80017aa8	3	jal	native	1	3	0	0			0
+80017ab4	87	jal	patched	1	65	22	0	reloc,reloc:data		0
+80017c34	14	jal	native	1	14	0	0			0
+80017c6c	317	ptr	patched	1	291	26	0	reloc,reloc:data		2
+80018160	48	jal	patched	1	45	3	0	reloc		3
+800182b8	2	ptr	native	1	2	0	0			0
+8001831c	199	jal	patched	1	146	53	0	reloc		2
+80018640	49	jal	patched	1	45	4	0	reloc		2
+80018704	828	jal	patched	1	642	186	0	reloc,reloc:data		6
+800193f4	91	jal	patched	1	71	20	0	reloc		5
+80019560	32	jal	patched	1	25	7	0	reloc		0
+800195e0	15	jal	patched	1	12	3	0	reloc		0
+8001961c	80	jal	host	1	71	9	0	reloc		2
+8001986c	149	jal	patched	1	128	21	0	reloc		7
+80019ac0	158	jal	patched	1	141	17	0	reloc,reloc:data		7
+80019d38	86	ptr	patched	1	75	11	0	reloc		6
+80019e90	29	jal	patched	1	25	4	0	reloc		3
+8001a4b0	326	ptr	patched	0	289	37	0	reloc		9
+8001aab0	146	jal	patched	1	100	14	32	hw:base:dev1fa1,hw:rombank:1fa10020,hw:rombank:1fa10022,hw:rombank:1fa10024,hw:rombank:1fa10026,hw:rombank:1fa10028,hw:rombank:1fa1002a,hw:rombank:1fa1002c,hw:rombank:1fa1002e,reloc		6
+8001acf8	49	ptr	patched	0	46	3	0	reloc		2
+8001adbc	90	jal	patched	0	82	8	0	reloc		4
+8001af24	43	jal	patched	1	39	4	0	reloc		1
+8001afd0	26	jal	patched	1	21	5	0	reloc,reloc:data		0
+8001b038	27	jal	patched	1	18	9	0	reloc		0
+8001b0a4	399	jal	patched	0	318	81	0	reloc,reloc:data		10
+8001b6e0	11	jal	patched	1	8	3	0	reloc,reloc:data		0
+8001b70c	74	jal	patched	0	58	16	0	reloc		3
+8001b834	69	jal	patched	0	56	13	0	reloc		3
+8001bc40	159	jal	patched	0	124	35	0	reloc		7
+8001bebc	81	jal	patched	0	61	20	0	reloc		6
+8001c000	3	jal	patched	1	2	1	0	reloc		0
+8001c00c	36	jal	patched	1	31	5	0	reloc		1
+8001c09c	90	jal	patched	0	65	25	0	reloc		11
+8001c204	1570	ptr	patched	0	1214	356	0	reloc,reloc:data		83
+8001da8c	49	jal	patched	0	34	15	0	reloc		3
+8001db64	35	jal	patched	1	30	5	0	reloc		1
+8001dbf0	57	jal	patched	1	48	9	0	reloc		1
+8001dcd4	66	jal	patched	0	57	9	0	reloc		2
+8001dddc	63	jal	patched	1	55	8	0	reloc		0
+8001ded8	64	jal	patched	1	56	8	0	reloc		0
+8001dfd8	47	jal	patched	1	41	6	0	reloc		0
+8001e094	48	jal	patched	1	42	6	0	reloc		0
+8001e154	125	jal	patched	1	103	22	0	reloc		5
+8001e348	230	jal	patched	0	188	42	0	reloc		3
+8001e7ac	1330	jal	patched	0	1122	208	0	reloc		2
+8001fc74	426	jal	patched	0	362	64	0	reloc		8
+800204f0	164	jal	patched	0	141	23	0	reloc		6
+80020780	128	jal	patched	0	110	18	0	reloc		4
+80020980	114	jal	patched	0	97	17	0	reloc		4
+80020b48	17	jal	patched	1	14	3	0	reloc		1
+80020b8c	118	jal	patched	0	100	18	0	reloc		2
+80020d64	96	jal	patched	1	78	18	0	reloc		2
+80020f3c	145	jal	patched	0	127	18	0	reloc		3
+80021180	66	jal	patched	1	57	9	0	reloc		0
+80021288	131	jal	patched	1	113	18	0	reloc		0
+800215c0	149	jal	patched	1	129	20	0	reloc		0
+80021814	80	jal	patched	1	71	9	0	reloc		0
+80021954	148	jal	patched	1	144	4	0	reloc		0
+80021ba4	65	jal	patched	1	61	4	0	reloc		0
+800221c4	169	jal	patched	0	152	17	0	reloc		3
+80022468	93	jal	patched	0	84	9	0	reloc		3
+800225dc	87	jal	patched	1	80	7	0	reloc		1
+80022738	65	jal	patched	0	56	9	0	reloc		3
+8002283c	1079	jal	patched	0	911	168	0	reloc,reloc:data		26
+80023930	56	jal	patched	1	39	17	0	reloc		0
+80023a10	229	jal	patched	1	198	31	0	reloc		0
+80023da4	119	jal	patched	1	105	14	0	reloc		0
+80023f80	165	jal	patched	1	136	29	0	reloc		2
+80024214	79	jal	patched	1	69	10	0	reloc		0
+80024350	110	jal	patched	1	98	12	0	reloc		1
+80024508	109	jal	patched	1	97	12	0	reloc		0
+800246bc	71	jal	patched	1	62	9	0	reloc		1
+800247d8	84	jal	patched	1	74	10	0	reloc		0
+80024928	80	jal	patched	1	70	10	0	reloc		1
+80024a68	82	jal	patched	1	72	10	0	reloc		0
+80024bb0	165	jal	patched	1	140	25	0	reloc		1
+80024e4c	49	jal	patched	1	42	7	0	reloc		1
+80024f10	46	jal	patched	1	42	4	0	reloc		1
+80024fc8	53	jal	patched	1	49	4	0	reloc		1
+8002509c	81	jal	patched	1	69	12	0	reloc		2
+800251e0	201	jal	patched	1	181	20	0	reloc		0
+80025504	393	jal	patched	0	343	50	0	reloc		2
+80025b28	86	jal	patched	1	75	11	0	reloc		2
+80025c80	13	jal	patched	1	11	2	0	reloc		0
+80025cb4	13	jal	patched	1	11	2	0	reloc		0
+80025ce8	34	jal	patched	1	30	4	0	reloc		1
+80025d70	100	jal	patched	1	87	13	0	reloc		4
+80025f00	654	jal	patched	0	594	60	0	reloc		3
+80026938	237	jal	patched	1	216	21	0	reloc		0
+80026cec	654	jal	patched	0	594	60	0	reloc		3
+80027724	49	jal	patched	1	44	5	0	reloc		1
+800277e8	113	jal	patched	1	96	17	0	reloc		0
+800279ac	108	jal	patched	1	91	17	0	reloc		0
+80027b5c	627	jal	patched	0	538	89	0	reloc		5
+80028528	58	jal	patched	1	52	6	0	reloc		1
+80028610	49	jal	patched	1	44	5	0	reloc		1
+800286d4	113	jal	patched	1	96	17	0	reloc		0
+80028898	108	jal	patched	1	91	17	0	reloc		0
+80028a48	393	jal	patched	1	318	75	0	reloc		2
+8002906c	788	jal	patched	0	717	71	0	reloc		7
+80029cbc	26	jal	patched	1	25	1	0	reloc		0
+80029d24	186	jal	patched	0	152	34	0	reloc		10
+8002a00c	67	jal	patched	1	54	13	0	reloc		6
+8002a120	10	jal	patched	1	9	1	0	reloc		0
+8002a148	33	jal	patched	1	24	9	0	reloc		3
+8002a1cc	40	jal	patched	1	30	10	0	reloc		1
+8002a26c	29	jal	patched	1	25	4	0	reloc		1
+8002a2e0	44	jal	patched	1	38	6	0	reloc		1
+8002a390	16	jal	patched	1	15	1	0	reloc		0
+8002a3d0	44	jal	patched	1	38	6	0	reloc		1
+8002a480	30	jal	patched	1	28	2	0	reloc		1
+8002ac90	57	jal	patched	1	51	6	0	reloc		1
+8002ad74	53	jal	patched	1	48	5	0	reloc		0
+8002ae48	4	jal	patched	1	3	1	0	reloc		0
+8002ae58	3	jal	patched	1	2	1	0	reloc		0
+8002ae64	18	jal	patched	1	12	6	0	reloc		0
+8002aeac	87	jal	patched	1	78	9	0	reloc		1
+8002b008	234	jal	patched	0	172	62	0	reloc		4
+8002b3b0	82	jal	patched	1	53	29	0	reloc		3
+8002b4f8	175	jal	patched	1	159	16	0	reloc		1
+8002b7b4	125	jal	patched	0	102	23	0	reloc		2
+8002b9a8	201	jal	patched	1	169	32	0	reloc		2
+8002bccc	38	jal	patched	1	34	4	0	reloc		0
+8002bd64	38	jal	patched	1	30	8	0	reloc		1
+8002be20	264	jal	patched	1	232	32	0	reloc		1
+8002c240	598	jal	patched	1	505	93	0	reloc		3
+8002cb98	35	jal	patched	1	31	4	0	reloc		1
+8002cc24	94	jal	patched	1	80	14	0	reloc		0
+8002d034	373	jal	patched	1	323	50	0	reloc		0
+8002d608	153	jal	patched	1	125	28	0	reloc		2
+8002d86c	72	jal	patched	1	65	7	0	reloc		0
+8002dee0	44	jal	patched	1	38	6	0	reloc		1
+8002e034	374	jal	patched	1	311	63	0	reloc		1
+8002e60c	330	jal	patched	1	272	58	0	reloc		2
+8002eb34	404	jal	patched	1	334	70	0	reloc		3
+8002f184	3	jal	native	1	3	0	0			0
+8002f190	20	jal	patched	1	17	3	0	reloc		1
+8002f1e0	137	jal	patched	1	117	20	0	reloc		0
+8002f404	250	jal	patched	1	216	34	0	reloc		2
+8002f7ec	17	jal	patched	1	13	4	0	reloc		4
+8002f830	55	jal	patched	1	52	3	0	reloc		0
+8002f90c	203	jal	patched	1	176	27	0	reloc		5
+8002fc38	27	jal	patched	1	25	2	0	reloc		0
+8002fca4	823	jal	patched	0	742	81	0	reloc,reloc:data		17
+80030980	484	ptr	patched	0	412	72	0	reloc,reloc:data		29
+80031110	135	jal	patched	0	115	20	0	reloc		12
+80031330	468	jal	patched	0	439	29	0	reloc		1
+80031a80	351	ptr	patched	0	306	45	0	reloc,reloc:data		22
+80031ffc	29	jal	patched	1	27	2	0	reloc		0
+80032070	139	jal	patched	0	128	11	0	reloc		7
+800322b0	22	jal	patched	1	20	2	0	reloc		0
+80032308	105	jal	patched	1	102	3	0	reloc		0
+800324ac	208	jal	patched	1	181	27	0	reloc		4
+800327ec	362	ptr	patched	0	295	67	0	reloc,reloc:data		26
+80032d94	122	jal	patched	0	104	18	0	reloc		11
+80032f80	361	jal	patched	0	322	39	0	reloc		7
+80033524	142	ptr	patched	0	115	27	0	reloc		12
+8003375c	122	jal	patched	0	105	17	0	reloc,reloc:data		8
+80033f24	133	jal	patched	0	115	18	0	reloc		12
+80034140	10	jal	native	1	10	0	0			0
+80034168	196	jal	patched	0	184	12	0	reloc		2
+80034478	142	jal	patched	0	125	17	0	reloc		7
+800346b0	440	ptr	patched	0	370	70	0	reloc,reloc:data		22
+80034d90	109	jal	patched	0	94	15	0	reloc		11
+80034f50	418	jal	patched	0	367	51	0	reloc		10
+800355d8	142	ptr	patched	0	115	27	0	reloc		12
+80035810	198	jal	patched	0	165	33	0	reloc,reloc:data		14
+80035b34	622	jal	patched	0	561	61	0	reloc,reloc:data		12
+800364ec	153	jal	patched	1	128	25	0	reloc		0
+80036750	153	jal	patched	1	141	12	0	reloc		1
+800369b4	592	ptr	patched	0	503	89	0	reloc,reloc:data		28
+800372f4	74	jal	patched	0	62	12	0	reloc		6
+80037bdc	130	jal	patched	0	112	18	0	reloc		10
+80037df0	3	jal	native	1	3	0	0			0
+80037dfc	13	jal	native	1	13	0	0			0
+80037e30	121	ptr	patched	0	111	10	0	reloc		5
+80038014	122	ptr	patched	0	111	11	0	reloc		5
+800381fc	142	ptr	patched	0	129	13	0	reloc		5
+80038434	34	jal	patched	0	26	8	0	reloc		4
+800384bc	38	jal	patched	0	30	8	0	reloc		4
+80038554	227	jal	patched	0	201	26	0	reloc		5
+800388e0	189	jal	patched	0	153	36	0	reloc		3
+80038be0	2	jal	native	1	2	0	0			0
+80038be8	2	jal	native	1	2	0	0			0
+80038bf0	2	jal	native	1	2	0	0			0
+80038bf8	2	jal	native	1	2	0	0			0
+80038c00	2	jal	native	1	2	0	0			0
+80038c08	2	jal	native	1	2	0	0			0
+80038c10	2	jal	native	1	2	0	0			0
+80038c18	246	jal	patched	1	227	19	0	reloc		5
+80038ff0	3	jal	native	1	3	0	0			0
+80038ffc	3	jal	native	1	3	0	0			0
+80039008	3	jal	native	1	3	0	0			0
+80039014	177	jal	patched	0	167	10	0	reloc		6
+800392d8	194	jal	patched	0	172	22	0	reloc		6
+800395e0	155	jal	patched	0	137	18	0	reloc		6
+8003984c	118	jal	patched	0	98	20	0	reloc		8
+80039a24	202	ptr	patched	0	180	22	0	reloc		7
+8003a108	2	ptr	native	1	2	0	0			0
+8003a140	103	jal	patched	1	95	8	0	reloc		2
+8003a2dc	56	jal	patched	1	52	4	0	reloc		2
+8003a3bc	56	jal	patched	1	52	4	0	reloc		2
+8003a4a4	103	jal	patched	1	95	8	0	reloc		2
+8003a640	103	jal	patched	1	95	8	0	reloc		2
+8003a7e4	103	jal	patched	1	95	8	0	reloc		2
+8003a988	101	jal	patched	1	93	8	0	reloc		2
+8003ab3c	103	jal	patched	1	95	8	0	reloc		2
+8003acd8	56	jal	patched	1	52	4	0	reloc		2
+8003adb8	103	jal	patched	1	95	8	0	reloc		2
+8003af54	124	jal	patched	0	114	10	0	reloc		6
+8003b144	386	ptr	patched	0	328	58	0	reloc,reloc:data		5
+8003b74c	186	jal	patched	0	140	46	0	reloc		16
+8003ba34	82	jal	patched	1	77	5	0	reloc		4
+8003bb7c	82	jal	patched	1	80	2	0	reloc		1
+8003bcd0	330	jal	patched	0	302	28	0	reloc		2
+8003c1f8	108	jal	patched	0	94	14	0	reloc		1
+8003c3a8	34	jal	patched	1	33	1	0	reloc		0
+8003c430	27	jal	patched	1	22	5	0	reloc		0
+8003c49c	19	jal	patched	1	16	3	0	reloc		0
+8003c4e8	19	jal	patched	1	16	3	0	reloc		0
+8003c534	19	jal	patched	1	16	3	0	reloc		0
+8003c68c	23	jal	patched	1	22	1	0	reloc		0
+8003c754	114	jal	patched	0	111	3	0	reloc		1
+8003c91c	29	jal	native	1	29	0	0			0
+8003c990	83	jal	patched	0	81	2	0	reloc		1
+8003cadc	138	jal	patched	1	133	5	0	reloc		0
+8003cd04	38	jal	patched	1	37	1	0	reloc		0
+8003cd9c	124	jal	patched	0	118	6	0	reloc		2
+8003cf8c	124	jal	patched	0	118	6	0	reloc		2
+8003d17c	9	jal	native	1	9	0	0			0
+8003d1a0	24	jal	patched	1	21	3	0	reloc		0
+8003d200	719	jal	patched	0	603	116	0	reloc,reloc:data		26
+8003dd3c	1084	ptr	patched	0	900	184	0	reloc,reloc:data		28
+8003ee2c	118	jal	patched	0	94	24	0	reloc		12
+8003f2e8	112	jal	patched	1	98	14	0	reloc		3
+8003f714	53	jal	patched	1	46	7	0	reloc		3
+8003fd1c	85	jal	patched	1	77	8	0	reloc		3
+80040a9c	342	jal	patched	0	306	36	0	reloc		12
+80040ff4	52	jal	patched	1	47	5	0	reloc		2
+800410c4	100	jal	patched	1	90	10	0	reloc		1
+80041254	82	jal	patched	1	74	8	0	reloc		1
+8004139c	43	jal	patched	1	38	5	0	reloc		1
+80041448	477	jal	patched	1	391	86	0	reloc,reloc:data		3
+80041bbc	341	jal	patched	1	268	73	0	reloc		1
+80042110	73	jal	patched	1	49	24	0	reloc		0
+80042234	21	jal	patched	1	11	10	0	reloc		0
+80042288	21	jal	patched	1	11	10	0	reloc		0
+800422dc	2	jal	native	1	2	0	0			0
+8004230c	2	jal	native	1	2	0	0			0
+80042314	2	jal	native	1	2	0	0			0
+8004231c	2	jal	native	1	2	0	0			0
+8004232c	2	ptr	native	1	2	0	0			0
+80042334	114	jal	patched	0	98	16	0	reloc		8
+800424fc	201	jal	patched	1	184	17	0	reloc		0
+80042820	52	jal	patched	1	46	6	0	reloc		0
+800428f0	53	jal	patched	1	47	6	0	reloc		0
+800429c4	432	jal	patched	1	394	38	0	reloc		2
+80043084	151	jal	patched	1	136	15	0	reloc		3
+800432e0	18	jal	patched	1	16	2	0	reloc		0
+80043328	10	jal	patched	1	9	1	0	reloc		0
+80043350	10	jal	patched	1	9	1	0	reloc		0
+80043378	50	jal	patched	1	48	2	0	reloc		1
+80043440	118	jal	patched	0	111	7	0	reloc		5
+80043630	323	jal	patched	0	288	35	0	reloc		1
+80043b3c	64	jal	patched	1	53	11	0	reloc		0
+80043c3c	220	jal	patched	1	200	20	0	reloc		3
+80043fac	105	jal	patched	1	97	8	0	reloc		0
+80044150	105	jal	patched	1	97	8	0	reloc		0
+800442f4	157	jal	patched	1	145	12	0	reloc		1
+80044568	105	jal	patched	1	97	8	0	reloc		0
+80044770	54	jal	patched	0	47	7	0	reloc		4
+80044848	40	jal	patched	1	36	4	0	reloc		3
+800448e8	34	jal	native	1	34	0	0			0
+80044970	1109	jal	patched	0	986	123	0	reloc,reloc:data		25
+80045ac4	65	jal	patched	0	63	2	0	reloc		2
+80045bc8	536	jal	patched	0	489	47	0	reloc		1
+80046428	182	jal	patched	1	153	29	0	reloc		5
+80046700	125	jal	patched	0	113	12	0	reloc		4
+800468f4	161	jal	patched	0	145	16	0	reloc		6
+80046b78	64	jal	patched	1	57	7	0	reloc		2
+80046c78	37	jal	patched	1	33	4	0	reloc		3
+80046d0c	49	jal	patched	0	43	6	0	reloc		2
+80046dd0	46	jal	patched	1	42	4	0	reloc,reloc:data		1
+80046e88	43	jal	patched	1	39	4	0	reloc		1
+80046f34	71	jal	patched	0	63	8	0	reloc		5
+80047050	15	jal	patched	0	14	1	0	reloc		1
+8004708c	178	jal	patched	0	163	15	0	reloc		12
+80047354	63	jal	patched	1	54	9	0	reloc		0
+80047450	67	jal	patched	1	62	5	0	reloc		0
+8004755c	67	jal	patched	1	62	5	0	reloc		0
+80047668	168	ptr	patched	0	128	40	0	reloc,reloc:data		22
+80047908	135	jal	patched	0	115	20	0	reloc		11
+80047b24	5	ptr	patched	1	3	2	0	reloc		0
+80047b38	122	jal	patched	0	93	29	0	reloc		10
+80047d20	156	jal	patched	1	139	17	0	reloc		2
+80047f90	20	jal	patched	1	17	3	0	reloc		0
+80047fe0	18	jal	patched	1	16	2	0	reloc		0
+80048028	16	jal	patched	1	15	1	0	reloc		0
+80048068	179	jal	patched	1	163	16	0	reloc		0
+80048334	50	jal	patched	1	45	5	0	reloc		0
+800483fc	51	jal	patched	1	46	5	0	reloc		0
+800484c8	221	jal	patched	1	198	23	0	reloc		1
+80049cac	16	jal	patched	1	15	1	0	reloc		0
+80049cec	21	jal	patched	1	20	1	0	reloc		0
+80049d40	21	jal	patched	1	20	1	0	reloc		0
+80049d94	287	jal	patched	0	263	24	0	reloc		3
+8004a210	250	jal	patched	1	231	19	0	reloc		0
+8004a5f8	89	jal	patched	1	82	7	0	reloc		0
+8004a75c	92	jal	patched	1	84	8	0	reloc		0
+8004a8cc	87	jal	patched	1	80	7	0	reloc		0
+8004aa28	88	jal	patched	1	81	7	0	reloc		0
+8004ab88	238	jal	patched	1	205	33	0	reloc		7
+8004af40	157	jal	patched	1	136	21	0	reloc		1
+8004b1b4	74	jal	patched	1	65	9	0	reloc		0
+8004b2dc	122	jal	patched	1	112	10	0	reloc		1
+8004b4c4	74	jal	patched	1	65	9	0	reloc		0
+8004b5ec	122	jal	patched	1	112	10	0	reloc		1
+8004b7d4	159	jal	patched	0	152	7	0	reloc		2
+8004ba50	105	jal	patched	1	97	8	0	reloc		0
+8004bbf4	52	jal	patched	1	45	7	0	reloc,reloc:data		0
+8004bcc4	140	jal	patched	1	123	17	0	reloc		0
+8004bef4	150	jal	patched	1	139	11	0	reloc		3
+8004c14c	162	jal	patched	1	149	13	0	reloc		3
+8004c3d4	165	jal	patched	1	151	14	0	reloc		4
+8004c84c	225	jal	patched	1	206	19	0	reloc		3
+8004cbd0	209	jal	patched	1	191	18	0	reloc		3
+8004cf14	265	jal	patched	1	240	25	0	reloc		5
+8004d338	72	jal	patched	1	64	8	0	reloc		3
+8004d57c	91	jal	patched	1	81	10	0	reloc		2
+8004d6e8	170	jal	patched	1	157	13	0	reloc		3
+8004d990	108	jal	patched	1	96	12	0	reloc,reloc:data		1
+8004db40	109	jal	patched	1	97	12	0	reloc,reloc:data		1
+8004dcf4	148	jal	patched	1	133	15	0	reloc,reloc:data		1
+8004df44	500	jal	patched	1	455	45	0	reloc		6
+8004e714	64	jal	patched	0	60	4	0	reloc		1
+8004e814	399	jal	patched	0	357	42	0	reloc		2
+8004ee50	149	ptr	patched	0	133	16	0	reloc		9
+8004f0a4	248	jal	patched	0	210	38	0	reloc		11
+8004f484	142	ptr	patched	0	125	17	0	reloc		9
+8004f6bc	80	jal	patched	0	72	8	0	reloc		6
+8004f800	31	jal	patched	1	28	3	0	reloc		0
+8004f87c	99	ptr	patched	0	86	13	0	reloc		8
+8004fa08	93	jal	patched	0	87	6	0	reloc,reloc:data		4
+8004fb7c	96	ptr	patched	0	83	13	0	reloc		8
+8004fcfc	88	jal	patched	0	81	7	0	reloc		4
+8004fff4	78	jal	patched	1	71	7	0	reloc		5
+80050130	70	jal	patched	1	65	5	0	reloc		4
+80050248	89	jal	patched	1	88	1	0	reloc		1
+800503ac	149	ptr	patched	0	136	13	0	reloc		10
+80050600	117	jal	patched	0	101	16	0	reloc		6
+800507e8	2	dptr	native	1	2	0	0			0
+80050980	40	jal	patched	0	36	4	0	reloc		4
+80050a20	31	jal	patched	0	30	1	0	reloc		1
+80050e4c	133	jal	patched	1	126	7	0	reloc		0
+80051060	296	jal	patched	0	264	32	0	reloc		12
+80051578	2	ptr	native	1	2	0	0			0
+80051580	49	jal	patched	0	42	7	0	reloc		5
+80051644	1516	jal	patched	0	1283	233	0	reloc		7
+80052df4	117	jal	patched	0	112	5	0	reloc		2
+80052fc8	43	jal	patched	0	40	3	0	reloc		2
+80053074	41	jal	patched	0	38	3	0	reloc		2
+80053118	42	jal	patched	0	39	3	0	reloc		2
+8005333c	45	jal	patched	0	36	9	0	reloc		3
+800533fc	22	jal	patched	0	19	3	0	reloc		3
+80053454	13	ptr	patched	1	11	2	0	reloc		2
+80053488	32	jal	patched	1	27	5	0	reloc		4
+80053508	42	jal	patched	0	39	3	0	reloc		2
+800535b0	41	jal	patched	0	38	3	0	reloc		2
+80053654	45	jal	patched	0	36	9	0	reloc		3
+80053708	190	jal	patched	0	163	27	0	reloc		9
+80053a00	35	jal	patched	1	34	1	0	reloc		0
+80053a8c	34	jal	patched	1	33	1	0	reloc		0
+80053b14	23	jal	patched	1	22	1	0	reloc		0
+80053b70	58	jal	patched	1	53	5	0	reloc		0
+80053c58	774	jal	patched	0	664	110	0	reloc		20
+80054a70	154	jal	patched	0	141	13	0	reloc		2
+80054cd8	76	jal	patched	1	73	3	0	reloc		0
+80054e08	36	jal	patched	0	29	7	0	reloc		6
+80054fd0	1000	jal	patched	0	901	99	0	reloc		6
+80055f70	42	jal	patched	0	39	3	0	reloc		2
+80056018	42	jal	patched	0	39	3	0	reloc		2
+800560c0	138	jal	patched	0	120	18	0	reloc		8
+800562e8	156	jal	patched	0	137	19	0	reloc		6
+80056634	43	jal	patched	1	41	2	0	reloc		2
+800566e0	83	jal	patched	1	78	5	0	reloc		2
+8005682c	28	jal	patched	0	25	3	0	reloc		2
+800568a0	2	jal	native	1	2	0	0			0
+800568a8	21	ptr	patched	0	14	7	0	reloc		5
+800568fc	18	jal	patched	0	14	4	0	reloc		3
+80056950	24	jal	native	1	24	0	0			0
+800569b0	2	ptr	native	1	2	0	0			0
+800569b8	3	jal	native	1	3	0	0			0
+800569c4	101	jal	patched	0	65	36	0	reloc		22
+80056c28	98	jal	patched	1	73	25	0	reloc,reloc:data		7
+80056eb8	34	jal	patched	1	31	3	0	reloc		1
+80056f40	47	ptr	patched	1	43	4	0	reloc		2
+80057090	56	jal	patched	1	44	12	0	reloc		6
+80057170	236	ptr	patched	1	222	14	0	reloc		4
+8005773c	307	ptr	patched	1	227	61	19	hw:base:dev1fa0,hw:base:dev1fa1,hw:sharedram:1fa0bd00,hw:sharedram:1fa0bd1e,hw:sharedram:1fa0bd20,hw:sharedram:1fa0bd26,hw:sharedram:1fa0bd28,reloc		8
+80057c08	118	jal	patched	1	73	39	6	hw:base:dev1fa1,hw:sharedram:1fa0bd00,hw:sharedram:1fa0bd1e,hw:sharedram:1fa0bd20,reloc		3
+80057de0	12	jal	patched	1	10	2	0	reloc		1
+80057e10	55	jal	patched	1	41	14	0	reloc		2
+80057eec	32	jal	patched	0	25	7	0	reloc		4
+80057f6c	23	jal	patched	0	21	2	0	reloc		2
+80057fc8	13	jal	patched	0	10	3	0	reloc		3
+80057ffc	26	jal	patched	1	25	1	0	reloc		1
+80058078	23	jal	patched	1	22	1	0	reloc		0
+800580d4	86	jal	patched	1	82	4	0	reloc		2
+8005822c	115	jal	patched	1	104	11	0	reloc		0
+800583f8	29	jal	patched	1	25	4	0	reloc		1
+8005846c	43	jal	patched	1	40	3	0	reloc		1
+80058518	177	jal	patched	1	124	53	0	reloc,reloc:data		3
+800587dc	1359	ptr	patched	0	1179	180	0	reloc,reloc:data		37
+80059d18	124	jal	patched	0	89	32	3	hw:base:dev1fa0,hw:sharedram:1fa0be8a,reloc,reloc:data		14
+80059f10	34	jal	patched	1	23	11	0	reloc		1
+80059f98	17	jal	patched	1	12	5	0	reloc		0
+80059fdc	57	jal	patched	1	45	12	0	reloc		2
+8005a0c0	47	jal	patched	1	34	13	0	reloc		0
+8005a17c	99	jal	patched	0	82	17	0	reloc		3
+8005a308	1182	ptr	patched	0	920	262	0	reloc,reloc:data		53
+8005b580	144	jal	patched	0	99	41	4	hw:base:dev1fa0,hw:sharedram:1fa0be8a,reloc,reloc:data		9
+8005b800	2	jal	native	1	2	0	0			0
+8005b808	31	jal	patched	1	17	7	7	hw:base:dev1fa0,hw:sharedram:1fa0bd00,reloc		2
+8005b884	32	jal	patched	1	26	6	0	reloc		3
+8005b904	9	jal	patched	1	5	0	4	hw:base:dev1fa1,hw:sharedram:1fa0be88,hw:sharedram:1fa0bea0		0
+8005b928	92	jal	patched	1	51	15	26	hw:base:dev1fa2,hw:keycus:1fa20000,hw:keycus:1fa20008,hw:keycus:1fa20010,hw:keycus:1fa20018,reloc,reloc:data		2
+8005bbe4	54	jal	patched	0	32	16	6	hw:base:dev1fa1,hw:sharedram:1fa0bd02,hw:sharedram:1fa0bd04,hw:sharedram:1fa0be88,reloc		10
+8005bcbc	16	jal	patched	1	14	2	0	reloc		1
+8005bd84	30	jal	patched	1	23	6	1	hw:base:dev1fa3,reloc		2
+8005bdfc	84	jal	patched	0	56	27	1	hw:base:dev1fa3,reloc,reloc:data		8
+8005bf4c	11	jal	patched	1	8	3	0	reloc		1
+8005bf78	45	jal	patched	1	34	9	2	hw:base:dev1fa1,hw:sharedram:1fa0bd02,reloc		2
+8005c02c	20	jal	patched	1	17	3	0	reloc		0
+8005c07c	26	jal	patched	1	16	10	0	reloc		0
+8005c0e4	9	jal	patched	1	8	1	0	reloc		0
+8005c108	20	jal	patched	1	13	7	0	reloc		0
+8005c158	16	jal	patched	1	11	5	0	reloc		2
+8005c198	7	jal	patched	1	4	3	0	reloc		0
+8005c1b4	14	jal	patched	1	10	3	1	hw:base:dev1fa3,reloc		2
+8005c1ec	40	jal	patched	1	31	9	0	reloc		0
+8005c28c	7	jal	patched	1	6	1	0	reloc		0
+8005c2a8	31	jal	patched	1	24	7	0	reloc		0
+8005c324	31	jal	native	1	31	0	0			0
+8005c3a0	23	jal	patched	1	21	2	0	reloc		1
+8005c4ac	16	jal	patched	1	11	5	0	reloc,reloc:data		2
+8005c4ec	381	jal	patched	1	292	79	10	hw:base:dev1fa1,hw:sharedram:1fa0bd00,hw:sharedram:1fa0bd02,reloc,reloc:data		6
+8005cae0	2	dptr	native	1	2	0	0			0
+8005cafc	140	jal	patched	1	87	13	40	hw:base:dev1fa1,hw:rombank:1fa10020,hw:rombank:1fa10022,hw:rombank:1fa10024,hw:rombank:1fa10026,hw:rombank:1fa10028,hw:rombank:1fa1002a,hw:rombank:1fa1002c,hw:rombank:1fa1002e,reloc		6
+8005cd2c	127	jal	patched	1	75	12	40	hw:base:dev1fa1,hw:rombank:1fa10020,hw:rombank:1fa10022,hw:rombank:1fa10024,hw:rombank:1fa10026,hw:rombank:1fa10028,hw:rombank:1fa1002a,hw:rombank:1fa1002c,hw:rombank:1fa1002e,reloc		6
+8005d0b4	56	jal	patched	1	49	7	0	reloc		6
+8005d194	97	jal	patched	1	87	10	0	reloc		6
+8005d380	8	dptr	patched	0	7	1	0	reloc		1
+8005d3b0	29	jal	patched	1	23	6	0	reloc		3
+8005d458	14	jal	patched	1	11	3	0	reloc		1
+8005d490	16	jal	patched	1	15	0	1	hw:base:dev1fa0		0
+8005d4d0	174	jal	patched	0	126	38	10	hw:base:dev1fa2,hw:keycus:1fa20000,hw:keycus:1fa20008,hw:keycus:1fa20010,hw:keycus:1fa20018,reloc,reloc:data		8
+8005d788	34	jal	patched	0	22	12	0	reloc		5
+8005d810	18	ptr	patched	1	14	4	0	reloc		1
+8005d858	177	jal	patched	0	152	25	0	reloc,reloc:data		11
+8005db1c	139	ptr	patched	1	124	15	0	reloc		8
+8005dd48	305	ptr	patched	0	277	28	0	reloc		6
+8005e20c	21	jal	patched	0	18	3	0	reloc		2
+8005e260	14	jal	patched	1	10	4	0	reloc		1
+8005e298	20	jal	patched	1	17	3	0	reloc		0
+8005e2e8	20	jal	patched	1	16	4	0	reloc		0
+8005e338	257	jal	patched	0	222	35	0	reloc		4
+8005e73c	65	jal	patched	0	62	3	0	reloc		2
+8005e974	40	jal	patched	0	35	5	0	reloc		3
+8005ea14	62	jal	patched	1	52	10	0	reloc		3
+8005ec00	118	jal	patched	1	106	12	0	reloc		1
+8005edd8	51	jal	patched	1	49	2	0	reloc		0
+8005eea4	522	jal	patched	0	450	62	10	hw:base:dev1fa0,hw:sharedram:1fa04220,hw:sharedram:1fa04224,reloc		12
+8005f6cc	93	jal	patched	0	80	13	0	reloc		4
+8005f840	245	jal	patched	0	226	19	0	reloc		5
+8005fe4c	16	ptr	patched	0	13	3	0	reloc		1
+8005fe8c	11	jal	patched	0	8	3	0	reloc		2
+8005fec4	108	jal	patched	1	90	18	0	reloc		5
+80060074	177	jal	patched	1	149	28	0	reloc		5
+80060338	3	jal	patched	1	2	1	0	reloc		0
+80060344	4	jal	patched	1	3	1	0	reloc		0
+80060354	406	jal	patched	1	357	40	9	hw:base:dev1fa2,hw:keycus:1fa20000,hw:keycus:1fa20001,hw:keycus:1fa20008,hw:keycus:1fa20018,reloc,reloc:data		9
+800609ac	42	jal	patched	1	34	8	0	reloc		0
+80060a54	92	jal	patched	1	74	18	0	reloc		1
+80060bc4	2	jal	native	1	2	0	0			0
+80060bcc	132	jal	patched	1	123	9	0	reloc		5
+80060ddc	80	jal	patched	1	71	9	0	reloc		8
+80060f1c	177	jal	patched	1	143	34	0	reloc		7
+800611e0	124	jal	patched	1	108	16	0	reloc		3
+800613d0	118	jal	patched	1	90	28	0	reloc,reloc:data		11
+800615a8	8	jal	patched	1	7	1	0	reloc		1
+800615c8	72	jal	patched	1	63	9	0	reloc		6
+800616e8	188	jal	patched	1	167	21	0	reloc		6
+800619f0	3	jal	patched	1	2	1	0	reloc		0
+800619fc	4	jal	patched	1	3	1	0	reloc		0
+80061a0c	268	ptr	patched	1	216	52	0	reloc		9
+80061e3c	90	ptr	patched	1	68	22	0	reloc		1
+80061fa4	123	jal	patched	1	107	16	0	reloc		11
+800621dc	50	ptr	patched	1	39	11	0	reloc		2
+800622a4	46	ptr	patched	1	37	9	0	reloc		4
+8006235c	16	jal	patched	1	12	4	0	reloc		2
+8006239c	243	ptr	patched	0	198	45	0	reloc		11
+80062768	44	jal	patched	0	30	14	0	reloc		5
+80062820	105	jal	patched	1	93	12	0	reloc		6
+800629c4	106	jal	patched	1	94	12	0	reloc		6
+80062b6c	142	jal	patched	1	127	15	0	reloc		5
+80062da4	177	jal	patched	1	156	21	0	reloc,reloc:data		7
+80063068	86	jal	patched	1	77	9	0	reloc		5
+800631c0	67	jal	patched	1	61	6	0	reloc		5
+800632cc	33	jal	patched	1	21	10	2	hw:base:dev1fa1,hw:sharedram:1fa0bd08,reloc		5
+80063350	23	jal	patched	1	18	5	0	reloc		1
+800633ac	153	ptr	patched	1	135	16	2	hw:base:dev1fa0,hw:sharedram:1fa0417a,reloc		0
+80063610	226	ptr	patched	1	188	34	4	hw:base:dev1fa0,hw:sharedram:1fa0417a,hw:sharedram:1fa04188,reloc,reloc:data		10
+80063998	54	jal	patched	1	45	9	0	reloc		3
+80063a70	72	jal	patched	0	59	13	0	reloc		4
+80063b90	46	jal	patched	0	37	9	0	reloc		4
+80063c48	68	ptr	patched	1	49	19	0	reloc		3
+80063d58	54	jal	patched	1	45	9	0	reloc,reloc:data		3
+80063e30	189	ptr	patched	0	153	36	0	reloc		9
+80064124	22	jal	patched	0	19	3	0	reloc		2
+8006418c	56	jal	patched	1	51	5	0	reloc		0
+8006426c	48	jal	patched	1	35	13	0	reloc		0
+8006432c	67	jal	patched	1	55	12	0	reloc		0
+80064438	425	jal	patched	0	386	39	0	reloc		9
+80064adc	45	ptr	patched	0	41	4	0	reloc		2
+80064b90	148	jal	patched	0	116	32	0	reloc,reloc:data		9
+80064de0	37	ptr	patched	0	34	3	0	reloc		2
+80064e74	163	jal	patched	0	135	28	0	reloc		7
+80065100	83	jal	patched	1	52	15	16	hw:base:dev1fa1,hw:rombank:1fa10020,hw:rombank:1fa10022,hw:rombank:1fa10024,hw:rombank:1fa10026,hw:rombank:1fa10028,hw:rombank:1fa1002a,hw:rombank:1fa1002c,hw:rombank:1fa1002e,reloc		6
+8006524c	44	jal	native	1	44	0	0			0
+800652fc	41	jal	patched	1	40	1	0	reloc		0
+800653a0	282	jal	patched	1	248	34	0	reloc		2
+80065808	265	jal	patched	1	235	30	0	reloc,reloc:data		4
+80065c30	80	jal	patched	1	65	15	0	reloc,reloc:data		3
+80065d70	106	jal	patched	1	85	21	0	reloc,reloc:data		3
+80065f3c	16	jal	patched	1	11	5	0	reloc		1
+80065f7c	10	ptr	patched	1	8	2	0	reloc		1
+80065fa4	2	jal	native	1	2	0	0			0
+80065fe0	21	jal	patched	1	16	5	0	reloc		2
+80066048	261	ptr	patched	0	230	31	0	reloc,reloc:data		13
+8006645c	138	dptr	patched	0	105	33	0	reloc,reloc:data		10
+80066684	146	dptr	patched	0	111	35	0	reloc,reloc:data		12
+800668d8	317	ptr	patched	0	277	40	0	reloc,reloc:data		19
+80067274	152	jal	blocked	0	128	9	15	gte:NCLIP,gte:regs,reloc,reloc:data	gte:NCLIP,gte:regs	0
+800674d4	22	jal	patched	1	20	2	0	reloc		0
+8006752c	32	jal	patched	1	30	2	0	reloc		0
+800675ac	5	jal	native	1	5	0	0			0
+800675c0	144	jal	blocked	0	115	0	29	gte:RTPT,gte:mem,gte:regs	gte:RTPT,gte:mem,gte:regs	0
+80067800	29	jal	blocked	0	9	1	19	gte:RTPT,gte:mem,reloc	gte:RTPT,gte:mem	0
+80067874	42	jal	blocked	0	23	1	18	gte:INTPL,gte:RTPS,gte:mem,gte:regs,reloc	gte:INTPL,gte:RTPS,gte:mem,gte:regs	0
+8006791c	42	jal	blocked	0	23	1	18	gte:INTPL,gte:RTPS,gte:mem,gte:regs,reloc	gte:INTPL,gte:RTPS,gte:mem,gte:regs	0
+800679c4	53	jal	blocked	0	33	1	19	gte:RTPT,gte:mem,gte:regs,reloc	gte:RTPT,gte:mem,gte:regs	0
+80067a98	18	jal	blocked	0	9	1	8	gte:NCCS,gte:mem,reloc	gte:NCCS,gte:mem	0
+80067ae0	41	jal	blocked	0	28	1	12	gte:DPCS,gte:NCCS,gte:mem,gte:regs,reloc	gte:DPCS,gte:NCCS,gte:mem,gte:regs	0
+80067c1c	34	jal	blocked	0	25	1	8	gte:NCCS,gte:mem,gte:regs,reloc	gte:NCCS,gte:mem,gte:regs	0
+80067ca4	27	jal	blocked	0	9	1	17	gte:NCCT,gte:mem,gte:regs,reloc	gte:NCCT,gte:mem,gte:regs	0
+80067d14	50	jal	blocked	0	43	2	5	gte:NCCS,gte:mem,reloc	gte:NCCS,gte:mem	0
+80067e2c	674	jal	blocked	0	603	15	56	gte:NCLIP,gte:regs,reloc	gte:NCLIP,gte:regs	0
+800688b4	632	jal	blocked	0	561	15	56	gte:NCLIP,gte:regs,reloc	gte:NCLIP,gte:regs	0
+80069294	186	jal	patched	1	179	7	0	reloc		0
+80069580	216	jal	patched	0	146	65	5	hw:base:dev1fa0,hw:base:dev1fa3,hw:sharedram:1fa0be88,reloc		18
+800698e0	33	jal	patched	1	25	8	0	reloc		2
+80069964	19	jal	patched	1	14	5	0	reloc		1
+800699b0	86	jal	patched	1	72	14	0	reloc		0
+80069b08	18	jal	patched	1	17	1	0	reloc		1
+80069b50	13	jal	patched	1	12	1	0	reloc		0
+80069b84	15	jal	patched	1	14	1	0	reloc		0
+80069bc0	10	jal	patched	1	8	2	0	reloc		0
+80069be8	35	jal	patched	1	25	10	0	reloc		6
+80069c80	639	jal	patched	0	431	208	0	reloc,reloc:data		40
+8006a67c	10	jal	patched	1	8	2	0	reloc		0
+8006a6a4	18	jal	patched	1	15	3	0	reloc		0
+8006a870	73	jal	patched	1	51	22	0	reloc,reloc:data		0
+8006a9f8	34	jal	patched	1	32	2	0	reloc		0
+8006aa80	10	jal	native	1	10	0	0			0
+8006aaa8	21	jal	patched	1	20	1	0	reloc		0
+8006ab0c	11	jal	native	1	11	0	0			0
+8006ab38	14	jal	native	1	14	0	0			0
+8006ab70	104	jal	patched	1	81	23	0	reloc		1
+8006ad10	49	jal	patched	1	39	10	0	reloc		1
+8006add4	298	jal	patched	1	271	27	0	reloc		1
+8006b280	170	jal	patched	1	132	33	5	hw:base:dev1fa0,hw:sharedram:1fa04100,hw:sharedram:1fa04102,hw:sharedram:1fa042fe,reloc,reloc:data		3
+8006b528	12	jal	patched	1	11	1	0	reloc		0
+8006b58c	11	jal	patched	1	8	3	0	reloc		1
+8006b5b8	11	jal	patched	1	8	3	0	reloc		1
+8006b5e4	400	jal	patched	1	320	80	0	reloc,reloc:data		2
+8006bccc	11	jal	patched	1	8	3	0	reloc		1
+8006bcf8	11	jal	patched	1	8	3	0	reloc		1
+8006bd24	474	jal	patched	1	350	124	0	reloc,reloc:data		2
+8006c490	271	jal	patched	0	197	74	0	reloc		19
+8006c8d0	198	jal	patched	0	148	50	0	reloc		19
+8006cbf0	63	jal	patched	1	61	2	0	reloc		2
+8006ccf0	30	jal	patched	1	25	5	0	reloc		1
+8006cd68	35	jal	patched	1	27	8	0	reloc		1
+8006ce00	75	jal	patched	1	60	15	0	reloc		1
+8006cf2c	381	jal	patched	1	347	34	0	reloc		1
+8006d520	322	jal	patched	1	219	103	0	reloc,reloc:data		4
+8006da28	70	jal	patched	1	60	10	0	reloc		1
+8006db40	116	jal	patched	1	91	25	0	reloc		2
+8006dd14	110	jal	patched	0	68	42	0	reloc,reloc:data		14
+8006decc	38	jal	patched	0	24	14	0	reloc		4
+8006df64	119	jal	patched	0	80	39	0	reloc		2
+8006e140	23	jal	patched	1	21	2	0	reloc		1
+8006e19c	67	jal	patched	1	63	4	0	reloc		2
+8006e2a8	86	jal	patched	1	72	14	0	reloc		1
+8006e400	44	jal	patched	0	37	7	0	reloc,reloc:data		1
+8006e4b0	43	jal	patched	0	34	9	0	reloc		1
+8006e570	42	jal	patched	1	31	11	0	reloc,reloc:data		2
+8006e620	351	jal	patched	1	229	122	0	reloc,reloc:data		5
+8006eb9c	73	jal	patched	1	57	16	0	reloc		1
+8006ecc0	34	jal	native	1	34	0	0			0
+8006ed48	8	jal	patched	1	7	1	0	reloc		1
+8006ed70	85	jal	patched	1	71	14	0	reloc,reloc:data		2
+8006eed0	47	jal	patched	1	33	14	0	reloc		2
+8006ef8c	40	jal	patched	1	28	12	0	reloc		1
+8006f030	14	jal	patched	0	11	3	0	reloc,reloc:data		1
+8006f070	12	jal	patched	1	10	2	0	reloc		1
+8006f0a0	23	jal	native	1	23	0	0			0
+8006f0fc	50	jal	patched	1	47	3	0	reloc		0
+8006f1c4	45	jal	patched	1	42	3	0	reloc		0
+8006f280	29	jal	patched	0	23	6	0	reloc		5
+8006f2f4	72	jal	patched	1	48	24	0	reloc		3
+8006f48c	149	jal	patched	1	110	39	0	reloc		1
+8006f6e0	55	jal	patched	1	38	17	0	reloc		1
+8006f7c0	24	jal	patched	0	16	8	0	reloc		1
+8006f820	4	jal	patched	1	3	1	0	reloc		0
+8006f830	44	jal	patched	0	30	14	0	reloc		1
+8006f8e0	3	jal	patched	1	2	1	0	reloc		0
+8006f8f0	22	jal	patched	1	21	1	0	reloc		1
+8006f950	38	jal	patched	0	22	16	0	reloc		2
+8006f9f0	14	jal	patched	1	12	2	0	reloc		2
+8006fa30	13	jal	patched	1	9	4	0	reloc		0
+8006fa70	43	jal	patched	0	29	14	0	reloc		4
+8006fb20	9	jal	patched	1	8	1	0	reloc		1
+8006fb58	18	jal	native	1	18	0	0			0
+8006fba0	249	jal	patched	0	222	27	0	reloc		7
+8006ff84	158	jal	patched	0	146	12	0	reloc		3
+800701fc	80	jal	patched	0	75	5	0	reloc		5
+8007033c	98	jal	patched	0	90	8	0	reloc		5
+800704c4	28	jal	patched	0	25	3	0	reloc		3
+80070534	30	jal	patched	1	27	3	0	reloc		0
+800705ac	15	jal	patched	1	14	1	0	reloc		0
+800705e8	37	jal	patched	0	32	5	0	reloc		4
+8007067c	87	jal	patched	0	72	15	0	reloc		6
+80070b44	173	jal	patched	0	137	36	0	reloc,reloc:data		6
+80070df8	112	ptr	patched	0	95	17	0	reloc,reloc:data		9
+80070fb8	112	ptr	patched	0	95	17	0	reloc,reloc:data		9
+80071178	107	ptr	patched	0	89	18	0	reloc,reloc:data		9
+80071324	107	ptr	patched	0	89	18	0	reloc,reloc:data		9
+800714d0	2	jal	native	1	2	0	0			0
+800714d8	2	jal	native	1	2	0	0			0
+800714e0	2	jal	native	1	2	0	0			0
+800714e8	2	jal	native	1	2	0	0			0
+800714f0	2	jal	native	1	2	0	0			0
+800714f8	2	jal	native	1	2	0	0			0
+80071500	2	jal	native	1	2	0	0			0
+80071508	2	jal	native	1	2	0	0			0
+80071510	8	jal	patched	0	7	1	0	reloc		1
+80071530	3	jal	patched	1	2	1	0	reloc		0
+80071540	32	jal	patched	1	24	8	0	reloc		1
+800715c0	315	jal	patched	0	294	21	0	reloc		4
+80071aac	25	jal	patched	0	23	2	0	reloc		1
+80071b10	19	jal	patched	1	18	1	0	reloc		0
+80071b60	10	jal	patched	0	9	1	0	reloc		1
+80071b90	28	jal	native	1	28	0	0			0
+80071c00	51	jal	patched	1	50	1	0	reloc		0
+80071cd0	18	jal	patched	0	13	5	0	reloc		3
+80071d20	35	jal	patched	1	23	12	0	reloc		1
+80071db0	45	jal	patched	0	42	3	0	reloc		3
+80071e70	50	jal	patched	1	46	4	0	reloc,reloc:data		0
+80071f40	46	jal	patched	0	43	3	0	reloc		3
+80072000	46	jal	patched	0	43	3	0	reloc		3
+800720c0	64	jal	native	1	64	0	0			0
+800721c0	20	jal	native	1	20	0	0			0
+80072210	163	jal	patched	1	154	9	0	reloc		0
+8007249c	163	jal	patched	1	154	9	0	reloc		0
+800729b4	102	jal	patched	1	99	3	0	reloc		0
+80072b4c	102	jal	patched	1	99	3	0	reloc		0
+80072ce4	102	jal	patched	1	99	3	0	reloc		0
+80072ef0	88	jal	blocked	0	59	0	29	gte:MVMVA,gte:mem,gte:regs	gte:MVMVA,gte:mem,gte:regs	0
+8007315c	57	jal	blocked	0	39	0	18	gte:MVMVA,gte:mem,gte:regs	gte:MVMVA,gte:mem,gte:regs	0
+80073240	67	jal	blocked	0	44	0	23	gte:MVMVA,gte:mem,gte:regs	gte:MVMVA,gte:mem,gte:regs	0
+80073650	20	jal	blocked	0	9	0	11	gte:MVMVA,gte:mem,gte:regs	gte:MVMVA,gte:mem,gte:regs	0
+800736fc	88	jal	blocked	0	69	0	19	gte:MVMVA,gte:regs	gte:MVMVA,gte:regs	0
+8007388c	9	jal	native	1	9	0	0			0
+800738b0	73	jal	native	1	73	0	0			0
+80073af8	12	jal	blocked	0	7	0	5	gte:regs	gte:regs	0
+80073b28	12	jal	blocked	0	7	0	5	gte:regs	gte:regs	0
+80073b58	12	jal	blocked	0	7	0	5	gte:regs	gte:regs	0
+80073b88	8	jal	blocked	0	5	0	3	gte:regs	gte:regs	0
+80073ba8	40	jal	blocked	0	25	7	8	gte:regs,reloc	gte:regs	1
+80073c48	40	jal	blocked	0	25	7	8	gte:regs,reloc	gte:regs	1
+80073d78	18	jal	blocked	0	10	0	8	gte:regs	gte:regs	0
+80073f70	72	jal	patched	1	70	2	0	reloc		0
+80074134	51	jal	patched	1	45	6	0	reloc		1
+80074200	77	jal	patched	1	70	7	0	reloc		1
+80074334	38	jal	patched	1	36	2	0	reloc		0
+80074434	84	jal	patched	1	80	4	0	reloc		0
+80074584	38	jal	patched	0	32	6	0	reloc		2
+800746f0	97	jal	patched	1	87	10	0	reloc		0
+80074880	11	jal	blocked	0	4	0	7	gte:RTPS,gte:mem,gte:regs	gte:RTPS,gte:mem,gte:regs	0
+800748ac	21	jal	blocked	0	8	0	13	gte:RTPT,gte:mem,gte:regs	gte:RTPT,gte:mem,gte:regs	0
+80074900	10	jal	blocked	0	3	0	7	gte:MVMVA,gte:mem,gte:regs	gte:MVMVA,gte:mem,gte:regs	0
+800749c4	7	jal	blocked	0	3	0	4	gte:DPCS,gte:mem,gte:regs	gte:DPCS,gte:mem,gte:regs	0
+800749e0	15	jal	blocked	0	6	0	9	gte:DPCT,gte:mem,gte:regs	gte:DPCT,gte:mem,gte:regs	0
+80074b54	8	jal	blocked	0	3	0	5	gte:NCCS,gte:mem	gte:NCCS,gte:mem	0
+80074b74	17	jal	blocked	0	6	0	11	gte:NCCT,gte:mem	gte:NCCT,gte:mem	0
+80074c9c	22	jal	blocked	0	6	0	16	gte:OP,gte:mem,gte:regs	gte:OP,gte:mem,gte:regs	0
+80074cf4	22	jal	blocked	0	6	0	16	gte:OP,gte:mem,gte:regs	gte:OP,gte:mem,gte:regs	0
+80074d4c	6	jal	blocked	0	4	0	2	gte:regs	gte:regs	0
+80074e00	8	jal	blocked	0	5	0	3	gte:regs	gte:regs	0
+80074e20	8	jal	blocked	0	5	0	3	gte:regs	gte:regs	0
+80074eb4	6	jal	blocked	0	4	0	2	gte:regs	gte:regs	0
+80074ecc	3	jal	blocked	0	2	0	1	gte:regs	gte:regs	0
+80075010	26	jal	blocked	0	17	0	9	cop0,gte:regs	gte:regs	0
+800752f8	50	jal	patched	0	43	7	0	reloc		1
+80075488	33	jal	blocked	0	30	1	2	gte:regs,reloc	gte:regs	0
+800755a0	35	jal	blocked	0	32	1	2	gte:regs,reloc	gte:regs	0
+800760e4	20	jal	patched	1	17	3	0	reloc		1
+80076134	43	jal	patched	1	36	7	0	reloc		0
+800761e0	52	jal	patched	1	45	7	0	reloc		0
+80076754	71	jal	blocked	0	49	4	18	gte:AVSZ3,gte:NCLIP,gte:RTPT,gte:mem,gte:regs,reloc	gte:AVSZ3,gte:NCLIP,gte:RTPT,gte:mem,gte:regs	0
+80076870	65	jal	blocked	0	45	4	16	gte:AVSZ3,gte:NCLIP,gte:RTPT,gte:mem,gte:regs,reloc	gte:AVSZ3,gte:NCLIP,gte:RTPT,gte:mem,gte:regs	0
+80076974	72	jal	blocked	0	50	4	18	gte:AVSZ3,gte:NCLIP,gte:RTPT,gte:mem,gte:regs,reloc	gte:AVSZ3,gte:NCLIP,gte:RTPT,gte:mem,gte:regs	0
+80076a94	72	jal	blocked	0	50	4	18	gte:AVSZ3,gte:NCLIP,gte:RTPT,gte:mem,gte:regs,reloc	gte:AVSZ3,gte:NCLIP,gte:RTPT,gte:mem,gte:regs	0
+80076bb4	63	jal	blocked	0	48	3	12	gte:NCCS,gte:mem,gte:regs,reloc	gte:NCCS,gte:mem,gte:regs	0
+80076cb0	72	jal	blocked	0	57	3	12	gte:NCCS,gte:mem,gte:regs,reloc	gte:NCCS,gte:mem,gte:regs	0
+80076dd0	83	jal	blocked	0	62	3	18	gte:NCCT,gte:mem,gte:regs,reloc	gte:NCCT,gte:mem,gte:regs	0
+80076f1c	62	jal	blocked	0	45	2	15	gte:NCCT,gte:mem,gte:regs,reloc	gte:NCCT,gte:mem,gte:regs	0
+80077080	36	jal	blocked	0	25	2	9	gte:NCDS,gte:mem,gte:regs,reloc	gte:NCDS,gte:mem,gte:regs	0
+80077174	72	jal	blocked	0	57	3	12	gte:NCDS,gte:mem,gte:regs,reloc	gte:NCDS,gte:mem,gte:regs	0
+80077294	80	jal	blocked	0	59	3	18	gte:NCDT,gte:mem,gte:regs,reloc	gte:NCDT,gte:mem,gte:regs	0
+800773d4	62	jal	blocked	0	45	2	15	gte:NCDT,gte:mem,gte:regs,reloc	gte:NCDT,gte:mem,gte:regs	0
+80077810	132	jal	patched	1	99	33	0	reloc,reloc:data		4
+80077b2c	23	jal	patched	1	18	5	0	reloc,reloc:data		0
+80077c20	4	jal	patched	1	3	1	0	reloc		0
+80077c30	4	jal	patched	1	3	1	0	reloc		0
+80077c40	22	jal	patched	1	17	5	0	reloc,reloc:data		0
+80077c98	28	jal	patched	1	24	4	0	reloc,reloc:data		0
+80077d08	25	jal	patched	1	21	4	0	reloc,reloc:data		0
+80077d6c	72	jal	patched	1	62	10	0	reloc,reloc:data		0
+80077e8c	35	jal	patched	1	32	3	0	reloc,reloc:data		1
+80077f18	23	jal	host	1	20	3	0	reloc,reloc:data		1
+80077fd0	39	jal	patched	1	35	4	0	reloc,reloc:data		1
+80078114	30	jal	patched	1	26	4	0	reloc,reloc:data		0
+800781ec	26	jal	patched	1	22	4	0	reloc,reloc:data		0
+80078254	62	jal	patched	1	57	5	0	reloc,reloc:data		1
+800783ac	272	jal	patched	1	244	28	0	reloc,reloc:data		2
+8007899c	21	jal	patched	1	19	2	0	reloc		2
+800789f0	161	jal	patched	1	151	10	0	reloc		5
+80078c74	22	jal	patched	1	20	2	0	reloc		0
+80078ccc	44	jal	patched	1	39	5	0	reloc		0
+80078d7c	44	jal	patched	1	39	5	0	reloc		0
+80078e2c	17	jal	patched	1	15	2	0	reloc		0
+80078e70	32	jal	patched	1	31	1	0	reloc		0
+80078ef0	46	jal	patched	1	39	7	0	reloc		0
+80079810	17	jal	patched	1	13	4	0	reloc		0
+80079854	12	jal	host	1	10	2	0	reloc		0
+800798a8	153	jal	host	1	122	31	0	reloc,reloc:data		6
+80079b0c	168	jal	patched	1	133	35	0	reloc,reloc:data		5
+80079dac	110	jal	patched	1	86	24	0	reloc		3
+80079f64	130	jal	patched	1	106	24	0	reloc		4
+8007a16c	12	jal	patched	1	9	3	0	reloc		1
+8007a19c	48	jal	patched	1	35	13	0	reloc		3
+8007a25c	10	jal	native	1	10	0	0			1
+8007a2d0	40	jal	patched	1	32	8	0	reloc		3
+8007a370	168	jal	patched	1	140	28	0	reloc		4
+8007a864	251	ptr	patched	1	238	13	0	reloc,reloc:data		1
+8007ac50	58	jal	patched	1	52	6	0	reloc		2
+8007ad38	25	jal	patched	1	23	2	0	reloc		2
+8007ad9c	35	jal	patched	1	34	1	0	reloc		1
+8007ae28	15	jal	native	1	15	0	0			0
+8007ae70	49	jal	patched	1	46	3	0	reloc		1
+8007af34	6	jal	native	1	6	0	0			0
+8007b090	15	jal	native	1	15	0	0			0
+8007b12c	6	jal	native	1	6	0	0			0
+8007b144	11	jal	patched	1	10	1	0	reloc		0
+8007b170	11	jal	patched	1	10	1	0	reloc		0
+8007b1c4	5	jal	native	1	5	0	0			0
+8007b1ec	5	jal	native	1	5	0	0			0
+8007b200	5	jal	native	1	5	0	0			0
+8007b214	5	jal	native	1	5	0	0			0
+8007b228	5	jal	native	1	5	0	0			0
+8007b23c	5	jal	native	1	5	0	0			0
+8007b2b4	5	jal	native	1	5	0	0			0
+8007b2c8	5	jal	native	1	5	0	0			0
+8007b2dc	5	jal	native	1	5	0	0			0
+8007b5d0	4	jal	patched	1	3	1	0	reloc		0
+8007b5e0	24	jal	patched	1	19	5	0	reloc		1
+8007b8d0	70	jal	patched	1	59	11	0	reloc		2
+8007b9e8	96	jal	patched	1	81	15	0	reloc		2
+8007bb68	1103	jal	patched	1	1028	75	0	reloc		3
+8007ccb0	81	jal	patched	1	63	18	0	reloc		1
+8007cdf4	38	jal	patched	1	31	7	0	reloc		3
+8007ce90	22	jal	patched	1	16	6	0	reloc		3
+8007cee8	10	jal	patched	1	8	2	0	reloc		1
+8007cf30	12	jal	patched	1	11	1	0	reloc,reloc:data		0
+8007cf60	12	jal	patched	1	11	1	0	reloc,reloc:data		0
+8007cf90	12	jal	patched	1	11	1	0	reloc,reloc:data		0
+8007cfc0	12	jal	patched	1	11	1	0	reloc,reloc:data		0
+8007d020	5	jal	patched	1	4	1	0	reloc		0
+8007d04c	6	jal	patched	1	5	1	0	reloc		0
+8007d120	118	jal	patched	0	95	23	0	reloc,reloc:data		2
+8007d478	10	jal	native	1	10	0	0			0
+8007d4b4	4	jal	patched	1	3	1	0	reloc		0
+8007d4d0	29	jal	patched	1	21	8	0	reloc		6
+8007d544	14	jal	patched	1	11	3	0	reloc		2
+8007d57c	18	ptr	patched	1	14	4	0	reloc,reloc:data		0
+8007d5c4	14	ptr	patched	1	11	3	0	reloc		0
+8007d5fc	10	jal	native	1	10	0	0			0
+8007d630	23	jal	patched	1	17	6	0	reloc		4
+8007d68c	17	jal	patched	1	13	4	0	reloc		2
+8007d6d0	88	ptr	patched	1	79	9	0	reloc,reloc:data		1
+8007d830	64	ptr	patched	1	57	7	0	reloc		1
+8007d930	10	jal	native	1	10	0	0			0
+8007d960	4	jal	patched	1	3	0	1	bios:A0:3F,reloc:data		0
+8007d970	4	jal	patched	1	3	0	1	bios:A0:19,reloc:data		0
+8007d980	4	jal	patched	1	3	0	1	bios:A0:1B,reloc:data		0
+8007d990	4	jal	patched	1	3	0	1	bios:A0:17,reloc:data		0
+8007d9a0	4	jal	patched	1	3	0	1	bios:A0:2F,reloc:data		0
+8007d9b0	4	jal	patched	1	3	0	1	bios:A0:15,reloc:data		0
+8007d9c0	4	jal	patched	1	3	0	1	bios:A0:25,reloc:data		0
+8007d9d0	4	jal	patched	1	3	0	1	bios:A0:2B,reloc:data		0
+8007d9e0	4	jal	patched	1	3	0	1	bios:A0:13,reloc:data		0
+8007d9f0	39	jal	patched	1	35	4	0	reloc		0
+8007da8c	14	jal	patched	1	12	2	0	reloc		0
+8007dac4	12	jal	patched	1	10	2	0	reloc		0
+8007db28	13	jal	patched	1	11	2	0	reloc		0
+8007db60	2	jal	native	1	2	0	0			0
+8007db70	2	jal	native	1	2	0	0			0
+8007db78	2	jal	native	1	2	0	0			0
+8007db80	2	jal	native	1	2	0	0			0
+8007db88	2	jal	native	1	2	0	0			0
+8007db90	4	jal	patched	1	3	0	1	bios:A0:49,reloc:data		0
+8007dba0	4	jal	patched	1	3	0	1	bios:C0:0A,reloc:data		0
+8007dbb0	4	jal	patched	1	3	0	1	sys:0		0
+8007dbc0	4	jal	patched	1	3	0	1	bios:A0:72,reloc:data		0
+8007dbd0	4	jal	patched	1	3	0	1	bios:B0:19,reloc:data		0
+8007dbe0	4	jal	patched	1	3	0	1	sys:0		0
+8007dbf0	798	jal	blocked	0	761	0	37	bios:B0:17,break:0,break:1491d,cop0,copx,gte:regs,reloc:data,sys:0,sys:1	break:0,break:1491d,copx,gte:regs,sys:1	0

@@ -1,0 +1,209 @@
+/* devices.c - host side of the System 11 board devices.
+ *
+ * postport    guest 0x1f802041, write-only diagnostic byte (the boot code counts its stages there).  Nothing on the board reacts
+ *             to it, so the guest's own `sb` into the window IS the device; the last value is read back for the log.
+ * memctrl     guest 0x1f801008/100c/1010/1060, bus-timing registers written once at boot and never read.  The arcade board has no
+ *             timing to configure on the PSP, so the guest's `sw` into the window is the whole model; the image is readable here.
+ * Both windows sit in the PSP scratchpad (16 KiB) behind the guest's 1 KiB scratchpad, reached through RK_LUI_DEV (lui 0x1f80).
+ *
+ * The loads/stores the lui scan found (catalog/sites.tsv, trapped by hwtrap.c) land in the models below:
+ * sharedram   guest 0x1fa04000..0x1fa0ffff, RAM shared with the sound CPU (C76).  Plain memory in the device window: the guest's own accesses
+ *             through its lui bases and the trapped ones see the same bytes.  The C76 and its internal BIOS are not emulated (sound is the
+ *             SAS's job); the words the BIOS would have filled are given their idle value here: the input mailbox 0xbd02..0xbd0e = 0xffff
+ *             (arcade inputs are active low: nothing pressed, switches off).
+ * rombank     guest 0x1fa10020..0x1fa1002f, eight bank registers -> data_rom_select() (data_rom.c).
+ * keycus      guest 0x1fa20000..0x1fa2001f, Namco key chip C431.  The game runs two challenges at boot (one for each phase of the chip) and
+ *             polls the answers: after a write to +0x18 the chip answers phase 0 {+0x10=0, +8=4, +0=0x301} until the game writes 0x9e61 to
+ *             +0, then phase 1 {+0x10=3, +8=0x207, +0=0x607}.  Values taken from the polling loops at 0x8005b928 / 0x8005ba20 / 0x8005d4d0.
+ *
+ * @shim hw:postport:*
+ * @shim hw:memctrl:*
+ * @shim hw:sharedram:*
+ * @shim hw:keycus:*
+ */
+#include "perf.h"
+#include "input.h"
+#include "devices.h"
+#include "data_rom.h"
+#include "de_log.h"
+#include "hwtrap.h"
+#include "reloc_apply.h"
+#include "trace.h"
+#include "loader.h"
+#include <pspdisplay.h>
+#include <pspkernel.h>
+
+#define MEMCTRL_REG_COUNT 4
+static const uint32_t memctrl_offsets[MEMCTRL_REG_COUNT] = { 0x1008, 0x100c, 0x1010, 0x1060 };
+#define POST_PORT_OFFSET 0x2041
+
+uint8_t device_post_code(void) { return *(volatile uint8_t *)(uintptr_t)(PSP_SCRATCHPAD + POST_PORT_OFFSET); }
+
+uint32_t device_memctrl_reg(uint32_t offset) { return *(volatile uint32_t *)(uintptr_t)(PSP_SCRATCHPAD + offset); }
+
+void devices_log_state(void)
+{
+    de_log("[devices] POST %02x  memctrl 1008=%08x 100c=%08x 1010=%08x 1060=%08x", device_post_code(),
+           device_memctrl_reg(memctrl_offsets[0]), device_memctrl_reg(memctrl_offsets[1]),
+           device_memctrl_reg(memctrl_offsets[2]), device_memctrl_reg(memctrl_offsets[3]));
+}
+
+/* ---- device window access (little endian, the width the guest used) ---- */
+static uint32_t g_dev_host;
+static uint32_t window_read(uint32_t off, int bytes)
+{
+    const volatile uint8_t *p = (const volatile uint8_t *)(uintptr_t)(g_dev_host + off);
+    return bytes == 1 ? *p : bytes == 2 ? *(const volatile uint16_t *)p : *(const volatile uint32_t *)p;
+}
+static void window_write(uint32_t off, int bytes, uint32_t v)
+{
+    volatile uint8_t *p = (volatile uint8_t *)(uintptr_t)(g_dev_host + off);
+    if (bytes == 1) *p = (uint8_t)v; else if (bytes == 2) *(volatile uint16_t *)p = (uint16_t)v; else *(volatile uint32_t *)p = v;
+}
+
+/* ---- shared RAM with the sound CPU ---- */
+#define SHARED_LO  0x1fa04000u
+#define SHARED_HI  0x1fa10000u
+#define INPUT_MAILBOX 0x1fa0bd02u
+static uint32_t sharedram_read(uint32_t g, int bytes)           { return window_read(g - 0x1fa00000u, bytes); }
+static void     sharedram_write(uint32_t g, int bytes, uint32_t v) { window_write(g - 0x1fa00000u, bytes, v); }
+
+/* ---- bank registers ---- */
+#define BANK_LO 0x1fa10020u
+#define BANK_HI 0x1fa10030u
+static uint32_t rombank_read(uint32_t g, int bytes) { (void)g; (void)bytes; return 0; }       /* write-only registers */
+static void rombank_write(uint32_t g, int bytes, uint32_t v)
+{
+    if (bytes != 2) { de_log("[dev] rombank: %d-byte write at %08x ignored (only 16-bit writes are bank selects)", bytes, g); return; }
+    const int rc = data_rom_select((g - BANK_LO) >> 1, v);
+    de_log("[dev] rombank register %u <- %04x: data_rom_select rc=%d", (unsigned)((g - BANK_LO) >> 1), (unsigned)v, rc);
+}
+
+/* ---- key chip C431 ---- */
+#define KEY_LO 0x1fa20000u
+#define KEY_HI 0x1fa20020u
+static struct { uint16_t reg[16]; int phase; } g_key;
+static uint32_t keycus_read(uint32_t g, int bytes)
+{
+    const uint32_t o = g - KEY_LO;
+    const uint16_t h = g_key.reg[o >> 1];
+    return bytes == 1 ? (o & 1 ? h >> 8 : h & 0xffu) : h;
+}
+static void keycus_write(uint32_t g, int bytes, uint32_t v)
+{
+    const uint32_t o = g - KEY_LO;
+    if (bytes != 2) { de_log("[keycus] %d-byte write at %08x ignored", bytes, g); return; }
+    g_key.reg[o >> 1] = (uint16_t)v;
+    de_log("[dev] keycus write +%02x = %04x (phase %d)", (unsigned)o, (unsigned)v, g_key.phase);
+    if (o == 0x18) {                                              /* challenge: the chip answers at once */
+        const int p = g_key.phase;
+        g_key.reg[8] = p ? 3 : 0; g_key.reg[4] = p ? 0x207 : 4; g_key.reg[0] = p ? 0x607 : 0x301;
+    } else if (o == 0 && v == 0x9e61) { g_key.phase = 1; de_log("[dev] keycus: game acknowledged phase 0, answering phase 1 from now on"); }           /* the game acknowledges phase 0 */
+}
+
+/* ---- interrupt controller (I_STAT 0x1f801070, I_MASK 0x1f801074) --------------------------------------------------------------------
+ * The game reaches both through pointer words, so they are trapped devices (a plain-memory I_STAT would turn the dispatcher's
+ * "write ~bit to acknowledge" into "set every other bit").  The only interrupt source is vblank, taken from the PSP's display vcount.
+ * An interrupt is delivered synchronously on the game thread at the next trapped device access: the game's own libapi dispatcher
+ * (guest 0x8007d120) runs natively, exactly as the BIOS exception exit would have entered it.  Not delivered inside the game's
+ * EnterCriticalSection / ExitCriticalSection region (g_irq_masked, set by the stubs in guest_call.S) or from inside the dispatcher. */
+#define IRQ_LO 0x1f801070u
+#define IRQ_HI 0x1f801078u
+#define IRQ_DISPATCHER 0x8007d120u
+extern volatile uint32_t g_irq_masked;
+extern uint32_t guest_host_ctx[2];
+extern unsigned guest_call(unsigned entry, unsigned guest_gp, unsigned guest_sp);
+static uint32_t g_istat, g_imask;
+static int      g_in_irq;
+static int      g_vcount_valid;
+static unsigned g_vcount_last, g_vblank_delivered;
+static uint32_t irq_read(uint32_t g, int bytes) { (void)bytes; return (g & 4u) ? g_imask : g_istat; }
+static void irq_write(uint32_t g, int bytes, uint32_t v)
+{
+    if (g & 4u) { g_imask = v & 0x7ffu; de_log("[irq] I_MASK <- %03x", (unsigned)g_imask); }
+    else g_istat &= v;
+    (void)bytes;
+}
+int devices_in_irq(void) { return g_in_irq; }
+void devices_irq_poll(void)
+{
+    if (g_in_irq || g_irq_masked) return;
+    const unsigned vc = (unsigned)sceDisplayGetVcount();
+    if (!g_vcount_valid) { g_vcount_valid = 1; g_vcount_last = vc; }
+    else if (vc != g_vcount_last) { g_vcount_last = vc; g_istat |= 1u; input_vblank(); }          /* vblank; missed ones coalesce, as on hardware */
+    if (!(g_istat & g_imask)) return;
+    const GuestMap *m = loader_map();
+    const uint32_t save[2] = { guest_host_ctx[0], guest_host_ctx[1] };
+    g_in_irq = 1;
+    const int perf_prev = perf_enter(PB_IRQ);
+    guest_call(loader_guest_to_host(IRQ_DISPATCHER), m->guest_gp, 0);
+    perf_leave(perf_prev);
+    g_in_irq = 0;
+    guest_host_ctx[0] = save[0]; guest_host_ctx[1] = save[1];
+    if (++g_vblank_delivered <= 3 || (g_vblank_delivered % 600) == 0) de_log("[irq] interrupt dispatcher ran (%u so far), I_STAT=%03x I_MASK=%03x", g_vblank_delivered, (unsigned)g_istat, (unsigned)g_imask);
+}
+
+/* libapi's VSync wait loop (guest 0x8007cdf4): spins on the vblank counter at guest 0x800b9360, which only the vblank callback inside the
+ * dispatcher increments.  The spin reads guest memory only, so no trapped access would ever deliver the interrupt: the whole wait is native C.
+ * Timeout like the original (shift << 15 polls ~ a few frames): waits at most 4 * max(shift,1) vblanks, then logs the same message. */
+#define VSYNC_COUNTER 0x800b9360u
+void guest_vsync_wait(int target, unsigned shift)
+{
+    volatile const int *counter = (volatile const int *)loader_guest_to_host(VSYNC_COUNTER);
+    unsigned budget = 4u * (shift ? shift : 1u);
+    const int perf_prev = perf_enter(PB_VSYNC);
+    devices_irq_poll();
+    while (*counter < target) {
+        if (budget-- == 0) { de_log("[irq] VSync wait timed out: counter %d target %d I_STAT=%03x I_MASK=%03x", *counter, target, (unsigned)g_istat, (unsigned)g_imask); break; }
+        sceDisplayWaitVblankStart();
+        devices_irq_poll();
+    }
+    perf_leave(perf_prev);
+}
+
+/* libapi root counters (guest GetRCnt 0x8007da8c / ResetRCnt 0x8007db28).  The counter registers at guest 0x1f801100.. are plain scratchpad
+ * memory here and nothing ever counted in them, so the game's frame-pacing loop at 0x800101c4 (waits until GetRCnt(1) > target, VSync(0) per
+ * pass) never ended: black screen.  Both routines are native C: a counter reads the elapsed time at its hardware rate, minus the value at the
+ * last reset, as a 16-bit register.  Rates: counter 0 dot clock (640 wide: 53.693175 MHz / 4), counter 1 hblank (NTSC line rate),
+ * counter 2 system clock / 8. */
+static uint32_t rcnt_raw(unsigned idx)
+{
+    static const uint32_t hz[3] = { 13423294u, 15734u, 4233600u };
+    const uint64_t us = (uint64_t)sceKernelGetSystemTimeWide();
+    return (uint32_t)((us * hz[idx]) / 1000000u);
+}
+static uint32_t g_rcnt_base[3];
+uint32_t guest_get_rcnt(uint32_t a0)
+{
+    const unsigned idx = a0 & 0xffffu;
+    if (idx >= 3) return 0;
+    const int perf_prev = perf_enter(PB_HW);
+    const uint32_t v = (rcnt_raw(idx) - g_rcnt_base[idx]) & 0xffffu;
+    perf_leave(perf_prev);
+    return v;
+}
+uint32_t guest_reset_rcnt(uint32_t a0)
+{
+    const unsigned idx = a0 & 0xffffu;
+    if (idx >= 3) return 0;
+    g_rcnt_base[idx] = rcnt_raw(idx);
+    return 1;
+}
+
+uint32_t device_shared_read16(uint32_t guest) { return window_read(guest - 0x1fa00000u, 2); }
+void     device_shared_write16(uint32_t guest, uint32_t v) { window_write(guest - 0x1fa00000u, 2, v); }
+
+void devices_init(uint32_t dev_host)
+{
+    g_dev_host = dev_host;
+    /* The mailbox is ACTIVE HIGH: the game bit-reverses it through tables (0x80083d30/0x80083d50 map 0 -> 0), detects coin/start by rising edges
+       (nor/and at 0x800578d0) and its "press any button" waits (0x8005bc50) end on a non-zero word.  Idle = 0 (it was 0xffff = everything held down). */
+    for (uint32_t a = INPUT_MAILBOX; a < INPUT_MAILBOX + 14; a += 2) window_write(a - 0x1fa00000u, 2, 0u);
+    input_init();
+    hw_register_device("sharedram", SHARED_LO, SHARED_HI, sharedram_read, sharedram_write);
+    hw_register_device("rombank",   BANK_LO,   BANK_HI,   rombank_read,   rombank_write);
+    hw_register_device("keycus",    KEY_LO,    KEY_HI,    keycus_read,    keycus_write);
+    hw_register_device("irq",       IRQ_LO,    IRQ_HI,    irq_read,       irq_write);
+    de_log("[dev] devices ready: dev window %08x; sharedram %08x..%08x (input mailbox %08x idle 0), rombank %08x..%08x, keycus %08x..%08x",
+           (unsigned)dev_host, SHARED_LO, SHARED_HI, INPUT_MAILBOX, BANK_LO, BANK_HI, KEY_LO, KEY_HI);
+}
