@@ -215,3 +215,7 @@
 2026-12-21: GE build timer restored around the ordering-table walk; NOT built or run
 2026-12-21: vertex transform / fade / box cull: non-tail vertices fully on the VFPU in float (gte_vertex_float_inl.h); GE stall address moved every 16th draw; empty ordering-table slots skipped in a tight loop; NOT built or run
 2026-12-21: float VFPU lighting (light_fast) for LightColors, LightColorsDepthFaded, LightColorsTinted, applied on the 202823 base; not built or run
+2026-12-21: opaque polygons of unmorphed models (sorted builder) drawn by the GE in transform mode with a 16-bit depth buffer in place of the third frame buffer; no new memory (top 256 KiB of the vertex pool); CPU transform and culling still run; not built or run
+2026-12-21: depth buffer decides all visibility: every list packet gets its slot depth, opaque model polygons get per-vertex depth (morphed and fixed-slot too), semi-transparent tests without writing, fills bypass; NOT built or run
+2026-12-21: ordering-table walk removed; all link sites draw at once (gpu_link); DrawOTag/ClearOTag are no-ops; semi-transparency deferred to present; screen clear applied at frame open; fixes table address used for slot depth; NOT built or run
+2026-12-21: depth value is the game's table slot, one per polygon (models included), linear mapping; GE transform path for models removed; semi-transparent uses GEQUAL; NOT built or run

@@ -61,6 +61,31 @@ static struct { uint32_t guest; uint32_t op; void (*hook)(void); const char *wha
     { 0x800794f0u, OP_ADDIU, store_image_hook,    "StoreImage body" },
     { 0x800792a0u, OP_ADDIU, load_image_hook,     "LoadImage body" },
 };
+/* every place the game linked a packet into the ordering table */
+uint32_t g_link_ret_a, g_link_ret_b;
+extern void link_slot_hook(void), link_two_slots_hook(void), add_prim_hook(void), add_prims_hook(void), link_inline_a_hook(void), link_inline_b_hook(void);
+static int link_sites_install(uint8_t *image, size_t len)
+{
+    static const struct { uint32_t guest, was; void (*hook)(void); uint32_t *resume; } sites[] = {
+        { 0x800674d4u, 0x20021000u, link_slot_hook, 0 },
+        { 0x8006752cu, 0x20081000u, link_two_slots_hook, 0 },
+        { 0x800675acu, 0x888e0002u, add_prim_hook, 0 },
+        { 0x8007b090u, 0x8ca30000u, add_prim_hook, 0 },               /* libgpu AddPrim */
+        { 0x8007b0ccu, 0x8cc30000u, add_prims_hook, 0 },              /* libgpu AddPrims */
+        { 0x80070a3cu, 0xaca20000u, link_inline_a_hook, &g_link_ret_a },   /* sw v0,0(a1); the delay slot stays */
+        { 0x80070dc0u, 0xaca20000u, link_inline_b_hook, &g_link_ret_b },
+    };
+    for (unsigned i = 0; i < sizeof sites / sizeof sites[0]; i++) {
+        const uint32_t off = sites[i].guest - 0x80008000u;
+        if (off + 8 > len) return -7;
+        uint32_t *w = (uint32_t *)(image + off);
+        if (w[0] != sites[i].was) { de_log("[traps] link site %08x holds %08x, expected %08x", sites[i].guest, w[0], sites[i].was); return -8; }
+        w[0] = J_HOST(sites[i].hook);
+        if (sites[i].resume) *sites[i].resume = (uint32_t)(uintptr_t)(w + 2);
+        else w[1] = NOP;
+    }
+    return 0;
+}
 static int driver_entries_install(uint8_t *image, size_t len)
 {
     for (unsigned i = 0; i < sizeof driver_entries / sizeof driver_entries[0]; i++) {
@@ -189,6 +214,8 @@ int kernel_traps_install(uint8_t *image, size_t len)
         de_log("[traps] guest %08x: %08x -> %08x", (unsigned)patches[i].guest, (unsigned)*w, (unsigned)patches[i].now);
         *w = patches[i].now;
     }
+    const int ls = link_sites_install(image, len);
+    if (ls) return ls;
     const int d = driver_entries_install(image, len);
     if (d) return d;
     const int pc = pacing_install(image, len);

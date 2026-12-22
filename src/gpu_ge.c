@@ -20,6 +20,9 @@
 #define LIST_WORDS   65536
 #define FRAME_STRIDE 512
 #define FRAME_BYTES  (FRAME_STRIDE * SCREEN_H * 4)
+#define DEPTH_OFFSET (2u * FRAME_BYTES)          /* 16-bit depth buffer, where the third frame buffer used to be */
+#define MODEL_BYTES  (1u << 17)                  /* per game frame index, carved from the top of the vertex pool (survives one present) */
+#define BATCH_BYTES  (POOL_BYTES - 2u * MODEL_BYTES)
 
 static unsigned int g_list[LIST_WORDS] __attribute__((aligned(64)));
 static GeVertex *g_pool;
@@ -30,11 +33,24 @@ static struct { int x0, y0, x1, y1, offx, offy, w, h; } R = { 0, 0, 639, 239, 0,
 static int g_view_dirty = 1, g_overflow_logged;
 static float g_proj[16] __attribute__((aligned(16))), g_view[16] __attribute__((aligned(16))), g_model[16] __attribute__((aligned(16)));
 
+static void z_forget(void);
 /* GE state already sent in this list: a draw that needs the same state sends nothing */
 static const void *g_bound_page, *g_bound_clut;
 static int g_bound_mode = -1, g_blend_state = -2, g_tex_enabled = -1, g_texfunc_set;           /* blend: -1 off, 0..3 abr */
-static void state_forget(void) { g_bound_page = 0; g_bound_clut = 0; g_bound_mode = -1; g_blend_state = -2; g_tex_enabled = -1; g_texfunc_set = 0; }
+static void state_forget(void) { g_bound_page = 0; g_bound_clut = 0; g_bound_mode = -1; g_blend_state = -2; g_tex_enabled = -1; g_texfunc_set = 0; z_forget(); }
+uint32_t gpu_ge_z = 0x7fffu;
+static int g_z_state = -1;                                 /* 0 off, 1 test + write, 2 test only */
+static void depth_state(int s)
+{
+    if (s == g_z_state) return;
+    if (s) { sceGuEnable(GU_DEPTH_TEST); sceGuDepthMask(s == 2 ? GU_TRUE : GU_FALSE); sceGuDepthFunc(s == 2 ? GU_GEQUAL : GU_GREATER); } else sceGuDisable(GU_DEPTH_TEST);
+    g_z_state = s;
+}
+static void z_forget(void) { g_z_state = -1; }
 static int g_draw_slot;                                    /* frame buffer (0..2, FRAME_BYTES apart in VRAM) the GE draws into */
+static int g_frame_open;                                   /* depth cleared for this list */
+static unsigned g_flip_vcount, g_present_no;
+static uint32_t g_bg, g_bg_stamp = ~0u;
 static void start_list(void) { sceGuStart(GU_DIRECT, g_list); g_view_dirty = 1; state_forget(); sceGuDrawBufferList(GU_PSM_8888, (void *)(uintptr_t)(g_draw_slot * FRAME_BYTES), FRAME_STRIDE); }
 
 int gpu_ge_init(void)
@@ -50,6 +66,8 @@ int gpu_ge_init(void)
     sceGuOffset(2048 - SCREEN_W / 2, 2048 - SCREEN_H / 2);
     sceGuViewport(2048, 2048, SCREEN_W, SCREEN_H);
     sceGuDepthRange(65535, 0);
+    sceGuDepthBuffer((void *)(uintptr_t)DEPTH_OFFSET, FRAME_STRIDE);
+    sceGuDepthFunc(GU_GREATER);
     sceGuFinish(); sceGuSync(0, 0);
     sceDisplayWaitVblankStart();
     sceGuDisplay(GU_TRUE);
@@ -77,6 +95,18 @@ static void update_view(void)
     sceGuScissor(0, 0, sx1 > SCREEN_W ? SCREEN_W : sx1, sy1 > SCREEN_H ? SCREEN_H : sy1);
     sceGuEnable(GU_SCISSOR_TEST);
     g_view_dirty = 0;
+}
+
+static void frame_open(void)
+{
+    if (g_frame_open) return;
+    g_frame_open = 1;
+    if (sceDisplayGetVcount() == g_flip_vcount) sceDisplayWaitVblankStart();
+    if (g_view_dirty) update_view();
+    sceGuDepthMask(GU_FALSE); g_z_state = -1;
+    sceGuClearDepth(0);
+    if (g_bg_stamp != ~0u && g_present_no - g_bg_stamp < 3u) { sceGuClearColor(g_bg); sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT); }
+    else sceGuClear(GU_DEPTH_BUFFER_BIT);
 }
 
 static void blend_mode(int abr)
@@ -146,6 +176,9 @@ static void draw(int prim, int n, const GeVertex *mem)
     sceGuSendCommandi(1, (uintptr_t)mem & 0xffffff);                    /* VADDR */
     sceGuSendCommandi(4, (prim << 16) | n);                             /* PRIM */
 }
+typedef struct { uint32_t key, count, pad[2]; } SemiRun;      /* placed AFTER its vertices; runs grow downwards */
+static uint32_t g_semi_used;
+void gpu_ge_set_background(uint32_t rgb) { g_bg = 0xff000000u | rgb; g_bg_stamp = g_present_no; }
 static void flush_inner(void)
 {
     const uint32_t key = g_key;
@@ -163,12 +196,14 @@ static void flush_inner(void)
         }
         perf_count(PC_TEX_BIND, 1);
     }
+    frame_open();
     if (g_view_dirty) update_view();
     const uint32_t bytes = (uint32_t)n * sizeof(GeVertex);
     g_pool_used += bytes;
     sceKernelDcacheWritebackRange(mem, bytes);
     if (textured) bind_texture(page, mode, clut); else texture_state(0);
     if (key & GE_SEMI) blend_mode((key >> GE_ABR_SHIFT) & 3); else blend_off();
+    depth_state(key & GE_NOZ ? 0 : key & GE_SEMI ? 2 : 1);
     perf_count(PC_DRAW_CALL, 1);
     draw(key & GE_LINE ? GU_LINES : GU_TRIANGLES, n, mem);
     if (g_perf_geprobe) probe_batch(key, mem, n);
@@ -194,7 +229,17 @@ static int key_break(uint32_t a, uint32_t b)
 GeVertex *gpu_ge_reserve(uint32_t key, int count)
 {
     if (g_n && (key != g_key || g_n + count > BATCH_CAP)) flush_why(key != g_key ? key_break(key, g_key) : PW_CAP);
-    if (g_pool_used + (uint32_t)(g_n + count) * sizeof(GeVertex) > POOL_BYTES) {
+    if (key & GE_SEMI) {
+        flush_why(PW_BLEND);
+        const uint32_t need = (uint32_t)count * sizeof(GeVertex) + sizeof(SemiRun);
+        if (g_pool_used + g_semi_used + need > BATCH_BYTES) return 0;
+        g_semi_used += need;
+        uint8_t *at = (uint8_t *)g_pool + BATCH_BYTES - g_semi_used;
+        SemiRun *r = (SemiRun *)(at + (uint32_t)count * sizeof(GeVertex));
+        r->key = key; r->count = (uint32_t)count;
+        return (GeVertex *)at;
+    }
+    if (g_pool_used + g_semi_used + (uint32_t)(g_n + count) * sizeof(GeVertex) > BATCH_BYTES) {
         if (!g_overflow_logged) { de_log("[ge] vertex pool exhausted (%u bytes) - primitives dropped until the next frame", (unsigned)POOL_BYTES); g_overflow_logged = 1; }
         return 0;
     }
@@ -216,7 +261,7 @@ void gpu_ge_copy(const void *src, int sx, int src_stride, void *dst, int dx, int
 
 void gpu_ge_fill(int x, int y, int w, int h, uint32_t rgb)
 {
-    GeVertex *o = gpu_ge_reserve(0, 6);
+    GeVertex *o = gpu_ge_reserve(GE_NOZ, 6);
     if (!o) return;
     const int x0 = x - R.offx, y0 = y - R.offy;           /* fills use absolute VRAM coordinates */
     const uint32_t l = (uint16_t)x0, r = (uint16_t)(x0 + w), t = (uint32_t)(uint16_t)y0 << 16, b = (uint32_t)(uint16_t)(y0 + h) << 16, c = 0xff000000u | rgb;
@@ -235,9 +280,39 @@ int gpu_ge_touches_area(int x, int y, int w, int h) { return x <= R.x1 && y <= R
 
 void gpu_ge_flush(void) { flush_why(PW_IMAGE); }
 
+static void draw_semi(void)                                  /* in submission order, depth tested, no depth writes */
+{
+    uint32_t end = BATCH_BYTES;
+    const uint32_t stop = BATCH_BYTES - g_semi_used;
+    const uint32_t pool_used = g_pool_used;
+    while (end > stop) {
+        const SemiRun *r = (const SemiRun *)((uint8_t *)g_pool + end - sizeof(SemiRun));
+        const uint32_t key = r->key, n = r->count, bytes = n * sizeof(GeVertex);
+        end -= sizeof(SemiRun) + bytes;
+        const GeVertex *v = (const GeVertex *)((uint8_t *)g_pool + end);
+        const int textured = key & GE_TEXTURED, mode = (key >> GE_MODE_SHIFT) & 3;
+        const void *page = 0, *clut = 0;
+        if (textured) {
+            page = texture_page((key >> GE_PX_SHIFT) & 15, (key >> GE_PY_SHIFT) & 3, mode);
+            if (page && mode != 2) { const int c = key >> GE_CLUT_SHIFT; clut = texture_clut((c & 63) * 16, (c >> 6) & 1023, mode == 0 ? 16 : 256); }
+            if (!page || (mode != 2 && !clut)) continue;
+        }
+        frame_open();
+        if (g_view_dirty) update_view();
+        sceKernelDcacheWritebackRange(v, bytes);
+        if (textured) bind_texture(page, mode, clut); else texture_state(0);
+        blend_mode((key >> GE_ABR_SHIFT) & 3);
+        depth_state(2);
+        draw(key & GE_LINE ? GU_LINES : GU_TRIANGLES, (int)n, v);
+    }
+    g_pool_used = pool_used;
+    g_semi_used = 0;
+}
+
 void gpu_ge_present(void)
 {
     flush_why(PW_PRESENT);
+    draw_semi();
     const uint32_t used = g_pool_used;
     const uint32_t t0 = sceKernelGetSystemTimeLow();
     int perf_prev = perf_enter(PB_GE);
@@ -247,11 +322,12 @@ void gpu_ge_present(void)
     sceGuSync(0, 0);
     perf_leave(perf_prev);
     de_trace(LC_GE, "present: pool %u/%u bytes, GE done in %u us, area x %u..%u y1=%u", used, POOL_BYTES, sceKernelGetSystemTimeLow() - t0, (uint32_t)R.x0, (uint32_t)R.x1, (uint32_t)R.y1);
-    /* Triple buffered, non-blocking flip: the finished buffer is shown at the next vblank (NEXTFRAME) and the GE draws the next frame into the third
-     * buffer, so the game thread never waits for a refresh here - the game's own frame-pacing loop sets the rate. */
+    /* Double buffered flip at the next vblank; frame_open() waits only if the next frame starts drawing before that vblank has passed. */
     perf_prev = perf_enter(PB_PRESENT);
     sceDisplaySetFrameBuf((void *)((uintptr_t)sceGeEdramGetAddr() + (uintptr_t)g_draw_slot * FRAME_BYTES), FRAME_STRIDE, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
-    g_draw_slot = (g_draw_slot + 1) % 3;
+    g_draw_slot ^= 1;
+    g_flip_vcount = sceDisplayGetVcount();
+    g_frame_open = 0; g_present_no++;
     perf_leave(perf_prev);
     perf_prev = perf_enter(PB_GE);
     g_pool_used = 0; g_overflow_logged = 0;
@@ -259,4 +335,71 @@ void gpu_ge_present(void)
     start_list();
     perf_leave(perf_prev);
     perf_frame();
+}
+
+/* ---- model runs: {header, vertices...} packed into the model half of the pool ---- */
+typedef struct { uint32_t key, count, pad[2]; } ModelRun;      /* 16 bytes = 1 vertex */
+_Static_assert(sizeof(ModelRun) % sizeof(GeVertex) == 0, "model run header alignment");
+static struct { uint32_t used, stamp; } g_model_half[2] = { { 0, ~0u }, { 0, ~0u } };
+static uint32_t g_model_frame;
+static ModelRun *g_run;
+
+static uint8_t *model_region(void) { return (uint8_t *)g_pool + BATCH_BYTES; }
+
+void gpu_ge_model_object(uint32_t frame)
+{
+    g_model_frame = frame & 1u;
+    if (g_model_half[g_model_frame].stamp != g_present_no) { g_model_half[g_model_frame].stamp = g_present_no; g_model_half[g_model_frame].used = 0; }
+    g_run = 0;
+}
+
+static void model_draw(ModelRun *run);
+void gpu_ge_model_end(void)
+{
+    if (g_run) { model_draw(g_run); g_run = 0; }
+}
+int gpu_ge_model_polygon(uint32_t key, const GeVertex *v, int n)
+{
+    if (g_run && g_run->key != key) gpu_ge_model_end();
+    const uint32_t f = g_model_frame, need = (uint32_t)n * sizeof(GeVertex) + (g_run ? 0u : sizeof(ModelRun));
+    if (g_model_half[f].used + need > MODEL_BYTES) {
+        static int logged;
+        if (!logged) { logged = 1; de_log("[ge] model vertex space full (%u bytes per frame): using slot depth", (unsigned)MODEL_BYTES); }
+        return 0;
+    }
+    uint8_t *at = model_region() + f * MODEL_BYTES + g_model_half[f].used;
+    if (!g_run) {
+        g_run = (ModelRun *)at;
+        g_run->key = key; g_run->count = 0;
+        at += sizeof(ModelRun);
+    }
+    memcpy(at, v, (size_t)n * sizeof(GeVertex));
+    g_run->count += (uint32_t)n;
+    g_model_half[f].used += need;
+    return 1;
+}
+
+static void model_draw(ModelRun *run)
+{
+    const uint32_t key = run->key;
+    const int n = (int)run->count, textured = key & GE_TEXTURED, mode = (key >> GE_MODE_SHIFT) & 3;
+    flush_why(PW_PRIM);
+    const int perf_prev = perf_enter(PB_GE);
+    const void *page = 0, *clut = 0;
+    if (textured) {
+        page = texture_page((key >> GE_PX_SHIFT) & 15, (key >> GE_PY_SHIFT) & 3, mode);
+        if (page && mode != 2) { const int c = key >> GE_CLUT_SHIFT; clut = texture_clut((c & 63) * 16, (c >> 6) & 1023, mode == 0 ? 16 : 256); }
+        if (!page || (mode != 2 && !clut)) { perf_leave(perf_prev); return; }
+        perf_count(PC_TEX_BIND, 1);
+    }
+    frame_open();
+    if (g_view_dirty) update_view();
+    const GeVertex *v = (const GeVertex *)(run + 1);
+    sceKernelDcacheWritebackRange(v, (uint32_t)n * sizeof(GeVertex));
+    if (textured) bind_texture(page, mode, clut); else texture_state(0);
+    blend_off();
+    depth_state(1);
+    perf_count(PC_DRAW_CALL, 1); perf_count(PC_TRIANGLE, n / 3);
+    draw(GU_TRIANGLES, n, v);
+    perf_leave(perf_prev);
 }

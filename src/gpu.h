@@ -31,6 +31,20 @@ typedef struct { uint32_t uv, color, xy, z; } GeVertex;   /* GE layout: u | v<<1
 #define GE_MODE_SHIFT  5
 #define GE_PX_SHIFT    7
 #define GE_PY_SHIFT    11
+#define GE_NOZ         0x8000u                              /* no depth test or write (VRAM fills) */
+/* Depth value = the game's own layer key (table slot 0 = nearest), one per polygon: forced layers and per-object biases come out as on the
+ * console.  Returned as a 16-bit 2D vertex z (depth - 32768); depth runs 65535 .. 15, never 0 (GU_GREATER would reject it). */
+static inline uint32_t gpu_z_from_slot(uint32_t slot)
+{
+    if (slot > 4095u) slot = 4095u;
+    return (uint16_t)(32767 - (int32_t)(slot * 16u));
+}
+extern uint32_t gpu_ge_z;                                    /* z of the packet being drawn */
+void gpu_link(const void *entry, const uint32_t *packet);
+void gpu_link_chain(const void *entry, const uint32_t *first, const uint32_t *last);
+void gpu_link_slot(const uint32_t *packet, int32_t slot);
+void gpu_link_two_slots(const uint32_t *p0, int32_t s0, const uint32_t *p1, int32_t s1);
+void gpu_ge_set_background(uint32_t rgb);
 #define GE_CLUT_SHIFT  16                                   /* the packet's clut attribute */
 int  gpu_ge_init(void);
 void gpu_ge_set_area(int x0, int y0, int x1, int y1);
@@ -52,8 +66,12 @@ void     gpu_display_command(uint32_t word);                    /* what a GP1 wr
 uint32_t gpu_get_info(uint32_t type);
 uint32_t gpu_status(void);
 void     gpu_run_packet(const uint32_t *w, uint32_t n);        /* n words of drawing commands, executed in place */
-void     gpu_draw_ordering_table(uint32_t head);                /* walk a linked list of packets (DrawOTag / PutDrawEnv) */
-void     gpu_clear_ordering_table(uint32_t last, uint32_t count);   /* ClearOTag: last = last entry, descending links */
 void     gpu_clear_rect(int x, int y, int w, int h, uint32_t rgb);   /* ClearImage / FILL: rgb = 0x00BBGGRR */
 void     gpu_copy_rect(int sx, int sy, int dx, int dy, int w, int h);   /* MoveImage */
+/* ---- model polygons: batched screen-space runs ---- */
+void     gpu_ge_model_object(uint32_t frame);                                     /* start of one object's polygons */
+int      gpu_ge_model_polygon(uint32_t key, const GeVertex *v, int n);           /* 0 = not taken */
+void     gpu_ge_model_end(void);                                                  /* draw the open run */
+int      gpu_texture_window_active(void);
+
 #endif

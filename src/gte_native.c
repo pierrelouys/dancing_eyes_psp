@@ -6,6 +6,7 @@
  * Matrix products use the exact integer kernel of gte_matrix_vfpu_inl.h; every result is bit-identical to the original instruction sequence.
  * @service gte */
 #include <stdint.h>
+#include "gpu.h"
 #include "gte_matrix_vfpu_inl.h"
 #include "gte_regs_vfpu.h"
 
@@ -509,12 +510,6 @@ static inline __attribute__((always_inline)) int32_t nclip_area(const uint32_t a
     return (int32_t)((uint32_t)(x0 * y1) + (uint32_t)(x1 * y2) + (uint32_t)(x2 * y0) - (uint32_t)(x0 * y2) - (uint32_t)(x1 * y0) - (uint32_t)(x2 * y1));
 }
 
-static inline __attribute__((always_inline)) void ordering_table_insert(uint8_t *entry, uint8_t *packet)       /* 24-bit links, as lwl/swl 2(..) */
-{
-    const uint32_t a = (uint32_t)(uintptr_t)packet;
-    packet[0] = entry[0]; packet[1] = entry[1]; packet[2] = entry[2];
-    entry[0] = (uint8_t)a; entry[1] = (uint8_t)(a >> 8); entry[2] = (uint8_t)(a >> 16);
-}
 
 
 /* Diagnostic: every packet body the model builder links must already carry the length and command byte of its kind (F3 4/0x20, FT3 7/0x24, GT3 9/0x34,
@@ -531,6 +526,33 @@ static void report_bad_packet_body(const int kind, const uint32_t index, const u
            kind, (unsigned)index, (unsigned)frame, body[-1], body[3], want_len[kind], want_code[kind], (unsigned)(uintptr_t)body, (unsigned)w[-1],
            (unsigned)w[0], (unsigned)w[1], (unsigned)w[2], (unsigned)w[3], (unsigned)w[4], (unsigned)w[5], (unsigned)w[6], (unsigned)w[7], (unsigned)w[8], (unsigned)w[9], (unsigned)w[10], (unsigned)w[11]);
 }
+/* one opaque polygon as GE vertices; colour and u,v come from its packet body.  0 = not drawn this way (semi-transparent or texture window) */
+static inline __attribute__((always_inline)) uint32_t emit_model_polygon(const uint32_t *body, const uint32_t *src, const uint32_t idx[4], const int corners, const uint32_t stride)
+{
+    const uint32_t cmd = body[0] >> 24;
+    if ((cmd & 2u) || gpu_texture_window_active()) return 0;
+    const uint32_t tex = (cmd >> 2) & 1u, gouraud = (cmd >> 4) & 1u, raw = cmd & 1u;
+    const uint32_t flat = 0xff000000u | ((tex && raw) ? 0x808080u : (body[0] & 0xffffffu));
+    GeVertex t[6];
+    const uint32_t *p = body + 1;                                     /* [xy][uv] per vertex, colour before xy when gouraud */
+    for (int i = 0; i < corners; i++, p += stride) {
+        GeVertex *d = &t[i < 3 ? i : 5];
+        d->color = (gouraud && i && !(tex && raw)) ? 0xff000000u | (p[-1] & 0xffffffu) : flat;
+        d->uv = tex ? (p[1] & 0xffu) | ((p[1] & 0xff00u) << 8) : 0;
+        d->xy = src[2 * idx[i]];
+        d->z = src[2 * idx[i] + 1] & 0xffffu;
+    }
+    if (corners == 4) { t[3] = t[1]; t[4] = t[2]; }
+    uint32_t key = 0;
+    if (tex) {
+        const uint32_t tp = body[2 + stride] >> 16;
+        uint32_t mode = (tp >> 7) & 3u; if (mode == 3u) mode = 2u;
+        key = GE_TEXTURED | mode << GE_MODE_SHIFT | (tp & 15u) << GE_PX_SHIFT | (((tp >> 4) & 1u) | (((tp >> 11) & 1u) << 1)) << GE_PY_SHIFT;
+        if (mode != 2u) key |= (body[2] >> 16) << GE_CLUT_SHIFT;
+    }
+    return gpu_ge_model_polygon(key, t, corners == 4 ? 6 : 3);
+}
+
 /* mode 0: depth-sorted (slot from the vertex depths + `slot_arg`, clamped to the table); mode 1: every primitive goes to the fixed slot slot_arg << 2 */
 static inline __attribute__((always_inline)) void build_model_primitives(const uint8_t *model, uint32_t *packet, const uint32_t *depth, uint32_t slot_arg, const int fixed_slot)
 {
@@ -540,6 +562,7 @@ static inline __attribute__((always_inline)) void build_model_primitives(const u
     const uint32_t body = frame * 52u + 4u;
     const uint32_t *record = (const uint32_t *)(model + 124);
     if (fixed_slot) slot_arg <<= 2;
+    gpu_ge_model_object(frame);
     int have_nclip = 0; uint32_t last_a = 0, last_b = 0, last_c = 0; int32_t last_area = 0;
 
     for (int k = 0; k < 8; k++) {
@@ -589,11 +612,20 @@ static inline __attribute__((always_inline)) void build_model_primitives(const u
                     if ((int32_t)d <= 0) ok = 0;
                     at = slot_arg;
                 }
-                if (ok) ordering_table_insert(ot_base + at, prim);
+                if (ok) {
+                    uint32_t idx[4] = { i0 >> 2, i1 >> 2, i2 >> 2, i3 >> 2 };
+                    uint32_t screen[8];
+                    const uint32_t z = gpu_z_from_slot(at >> 2);                /* one depth per polygon: the slot it would have been linked into */
+                    screen[0] = s0; screen[2] = s1; screen[4] = s2; screen[6] = s3;
+                    for (int c = 0; c < kind->corners; c++) { screen[2 * c + 1] = z; idx[c] = (uint32_t)c; }
+                    if (emit_model_polygon((const uint32_t *)(prim + 4), screen, idx, kind->corners, st)) ok = 0;
+                }
+                if (ok) gpu_link(ot_base + at, (const uint32_t *)prim);
             }
             packet = next;
         }
     }
+    gpu_ge_model_end();
     if (have_nclip) {                                              /* leave the registers of the last NCLIP behind */
         gw(R_SXY0, last_a); gw(R_SXY1, last_b); gw(R_SXY2, last_c); gw(R_MAC0, (uint32_t)last_area); gw(R_CFLAG, 0);
     }

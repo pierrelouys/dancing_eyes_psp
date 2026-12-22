@@ -434,7 +434,7 @@ draw_otag_hook:
     .globl draw_env_send_hook
     .ent draw_env_send_hook
 draw_env_send_hook:
-    j       draw_otag_hook
+    j       draw_env_hook
     move    $a0, $a1
     .end draw_env_send_hook
 
@@ -800,3 +800,454 @@ ops_clear_otag_hook:
     GUEST_HOOK gte_outer_product_12_hook, gte_native_outer_product_12
     GUEST_HOOK gte_light_color_of_normal_hook, gte_native_light_color_of_normal
     GUEST_HOOK_STACK gte_light_colors_of_normals_hook, gte_native_light_colors_of_normals
+
+/* ---- packet-link sites: draw at once; every caller-saved register is preserved (hand-written callers keep values in them) ---- */
+    .text
+    .set noreorder
+    .set noat
+    .globl draw_env_hook
+    .ent draw_env_hook
+draw_env_hook:
+    addiu   $sp, $sp, -128
+    sw      $1, 16($sp)
+    sw      $2, 20($sp)
+    sw      $3, 24($sp)
+    sw      $4, 28($sp)
+    sw      $5, 32($sp)
+    sw      $6, 36($sp)
+    sw      $7, 40($sp)
+    sw      $8, 44($sp)
+    sw      $9, 48($sp)
+    sw      $10, 52($sp)
+    sw      $11, 56($sp)
+    sw      $12, 60($sp)
+    sw      $13, 64($sp)
+    sw      $14, 68($sp)
+    sw      $15, 72($sp)
+    sw      $16, 76($sp)
+    sw      $24, 80($sp)
+    sw      $25, 84($sp)
+    sw      $28, 88($sp)
+    sw      $31, 92($sp)
+    mfhi    $8
+    mflo    $9
+    sw      $8, 100($sp)
+    sw      $9, 104($sp)
+    lw      $4, 28($sp)
+    lui     $8, %hi(guest_host_ctx)
+    jal     guest_draw_env
+    lw      $28, %lo(guest_host_ctx)+4($8)
+    lw      $8, 100($sp)
+    lw      $9, 104($sp)
+    mthi    $8
+    mtlo    $9
+    lw      $1, 16($sp)
+    lw      $2, 20($sp)
+    lw      $3, 24($sp)
+    lw      $4, 28($sp)
+    lw      $5, 32($sp)
+    lw      $6, 36($sp)
+    lw      $7, 40($sp)
+    lw      $8, 44($sp)
+    lw      $9, 48($sp)
+    lw      $10, 52($sp)
+    lw      $11, 56($sp)
+    lw      $12, 60($sp)
+    lw      $13, 64($sp)
+    lw      $14, 68($sp)
+    lw      $15, 72($sp)
+    lw      $16, 76($sp)
+    lw      $24, 80($sp)
+    lw      $25, 84($sp)
+    lw      $28, 88($sp)
+    lw      $31, 92($sp)
+    jr      $31
+    addiu   $sp, $sp, 128
+    .end draw_env_hook
+    .text
+    .set noreorder
+    .set noat
+    .globl link_slot_hook
+    .ent link_slot_hook
+link_slot_hook:
+    addiu   $sp, $sp, -128
+    sw      $1, 16($sp)
+    sw      $2, 20($sp)
+    sw      $3, 24($sp)
+    sw      $4, 28($sp)
+    sw      $5, 32($sp)
+    sw      $6, 36($sp)
+    sw      $7, 40($sp)
+    sw      $8, 44($sp)
+    sw      $9, 48($sp)
+    sw      $10, 52($sp)
+    sw      $11, 56($sp)
+    sw      $12, 60($sp)
+    sw      $13, 64($sp)
+    sw      $14, 68($sp)
+    sw      $15, 72($sp)
+    sw      $16, 76($sp)
+    sw      $24, 80($sp)
+    sw      $25, 84($sp)
+    sw      $28, 88($sp)
+    sw      $31, 92($sp)
+    mfhi    $8
+    mflo    $9
+    sw      $8, 100($sp)
+    sw      $9, 104($sp)
+    lw      $4, 28($sp)
+    lw      $5, 32($sp)
+    lui     $8, %hi(guest_host_ctx)
+    jal     gpu_link_slot
+    lw      $28, %lo(guest_host_ctx)+4($8)
+    lw      $8, 100($sp)
+    lw      $9, 104($sp)
+    mthi    $8
+    mtlo    $9
+    lw      $1, 16($sp)
+    lw      $2, 20($sp)
+    lw      $3, 24($sp)
+    lw      $4, 28($sp)
+    lw      $5, 32($sp)
+    lw      $6, 36($sp)
+    lw      $7, 40($sp)
+    lw      $8, 44($sp)
+    lw      $9, 48($sp)
+    lw      $10, 52($sp)
+    lw      $11, 56($sp)
+    lw      $12, 60($sp)
+    lw      $13, 64($sp)
+    lw      $14, 68($sp)
+    lw      $15, 72($sp)
+    lw      $16, 76($sp)
+    lw      $24, 80($sp)
+    lw      $25, 84($sp)
+    lw      $28, 88($sp)
+    lw      $31, 92($sp)
+    jr      $31
+    addiu   $sp, $sp, 128
+    .end link_slot_hook
+    .text
+    .set noreorder
+    .set noat
+    .globl link_two_slots_hook
+    .ent link_two_slots_hook
+link_two_slots_hook:
+    addiu   $sp, $sp, -128
+    sw      $1, 16($sp)
+    sw      $2, 20($sp)
+    sw      $3, 24($sp)
+    sw      $4, 28($sp)
+    sw      $5, 32($sp)
+    sw      $6, 36($sp)
+    sw      $7, 40($sp)
+    sw      $8, 44($sp)
+    sw      $9, 48($sp)
+    sw      $10, 52($sp)
+    sw      $11, 56($sp)
+    sw      $12, 60($sp)
+    sw      $13, 64($sp)
+    sw      $14, 68($sp)
+    sw      $15, 72($sp)
+    sw      $16, 76($sp)
+    sw      $24, 80($sp)
+    sw      $25, 84($sp)
+    sw      $28, 88($sp)
+    sw      $31, 92($sp)
+    mfhi    $8
+    mflo    $9
+    sw      $8, 100($sp)
+    sw      $9, 104($sp)
+    lw      $4, 28($sp)
+    lw      $5, 32($sp)
+    lw      $6, 36($sp)
+    lw      $7, 40($sp)
+    lui     $8, %hi(guest_host_ctx)
+    jal     gpu_link_two_slots
+    lw      $28, %lo(guest_host_ctx)+4($8)
+    lw      $8, 100($sp)
+    lw      $9, 104($sp)
+    mthi    $8
+    mtlo    $9
+    lw      $1, 16($sp)
+    lw      $2, 20($sp)
+    lw      $3, 24($sp)
+    lw      $4, 28($sp)
+    lw      $5, 32($sp)
+    lw      $6, 36($sp)
+    lw      $7, 40($sp)
+    lw      $8, 44($sp)
+    lw      $9, 48($sp)
+    lw      $10, 52($sp)
+    lw      $11, 56($sp)
+    lw      $12, 60($sp)
+    lw      $13, 64($sp)
+    lw      $14, 68($sp)
+    lw      $15, 72($sp)
+    lw      $16, 76($sp)
+    lw      $24, 80($sp)
+    lw      $25, 84($sp)
+    lw      $28, 88($sp)
+    lw      $31, 92($sp)
+    jr      $31
+    addiu   $sp, $sp, 128
+    .end link_two_slots_hook
+    .text
+    .set noreorder
+    .set noat
+    .globl add_prim_hook
+    .ent add_prim_hook
+add_prim_hook:
+    addiu   $sp, $sp, -128
+    sw      $1, 16($sp)
+    sw      $2, 20($sp)
+    sw      $3, 24($sp)
+    sw      $4, 28($sp)
+    sw      $5, 32($sp)
+    sw      $6, 36($sp)
+    sw      $7, 40($sp)
+    sw      $8, 44($sp)
+    sw      $9, 48($sp)
+    sw      $10, 52($sp)
+    sw      $11, 56($sp)
+    sw      $12, 60($sp)
+    sw      $13, 64($sp)
+    sw      $14, 68($sp)
+    sw      $15, 72($sp)
+    sw      $16, 76($sp)
+    sw      $24, 80($sp)
+    sw      $25, 84($sp)
+    sw      $28, 88($sp)
+    sw      $31, 92($sp)
+    mfhi    $8
+    mflo    $9
+    sw      $8, 100($sp)
+    sw      $9, 104($sp)
+    lw      $4, 28($sp)
+    lw      $5, 32($sp)
+    lui     $8, %hi(guest_host_ctx)
+    jal     gpu_link
+    lw      $28, %lo(guest_host_ctx)+4($8)
+    lw      $8, 100($sp)
+    lw      $9, 104($sp)
+    mthi    $8
+    mtlo    $9
+    lw      $1, 16($sp)
+    lw      $2, 20($sp)
+    lw      $3, 24($sp)
+    lw      $4, 28($sp)
+    lw      $5, 32($sp)
+    lw      $6, 36($sp)
+    lw      $7, 40($sp)
+    lw      $8, 44($sp)
+    lw      $9, 48($sp)
+    lw      $10, 52($sp)
+    lw      $11, 56($sp)
+    lw      $12, 60($sp)
+    lw      $13, 64($sp)
+    lw      $14, 68($sp)
+    lw      $15, 72($sp)
+    lw      $16, 76($sp)
+    lw      $24, 80($sp)
+    lw      $25, 84($sp)
+    lw      $28, 88($sp)
+    lw      $31, 92($sp)
+    jr      $31
+    addiu   $sp, $sp, 128
+    .end add_prim_hook
+    .text
+    .set noreorder
+    .set noat
+    .globl add_prims_hook
+    .ent add_prims_hook
+add_prims_hook:
+    addiu   $sp, $sp, -128
+    sw      $1, 16($sp)
+    sw      $2, 20($sp)
+    sw      $3, 24($sp)
+    sw      $4, 28($sp)
+    sw      $5, 32($sp)
+    sw      $6, 36($sp)
+    sw      $7, 40($sp)
+    sw      $8, 44($sp)
+    sw      $9, 48($sp)
+    sw      $10, 52($sp)
+    sw      $11, 56($sp)
+    sw      $12, 60($sp)
+    sw      $13, 64($sp)
+    sw      $14, 68($sp)
+    sw      $15, 72($sp)
+    sw      $16, 76($sp)
+    sw      $24, 80($sp)
+    sw      $25, 84($sp)
+    sw      $28, 88($sp)
+    sw      $31, 92($sp)
+    mfhi    $8
+    mflo    $9
+    sw      $8, 100($sp)
+    sw      $9, 104($sp)
+    lw      $4, 28($sp)
+    lw      $5, 32($sp)
+    lw      $6, 36($sp)
+    lui     $8, %hi(guest_host_ctx)
+    jal     gpu_link_chain
+    lw      $28, %lo(guest_host_ctx)+4($8)
+    lw      $8, 100($sp)
+    lw      $9, 104($sp)
+    mthi    $8
+    mtlo    $9
+    lw      $1, 16($sp)
+    lw      $2, 20($sp)
+    lw      $3, 24($sp)
+    lw      $4, 28($sp)
+    lw      $5, 32($sp)
+    lw      $6, 36($sp)
+    lw      $7, 40($sp)
+    lw      $8, 44($sp)
+    lw      $9, 48($sp)
+    lw      $10, 52($sp)
+    lw      $11, 56($sp)
+    lw      $12, 60($sp)
+    lw      $13, 64($sp)
+    lw      $14, 68($sp)
+    lw      $15, 72($sp)
+    lw      $16, 76($sp)
+    lw      $24, 80($sp)
+    lw      $25, 84($sp)
+    lw      $28, 88($sp)
+    lw      $31, 92($sp)
+    jr      $31
+    addiu   $sp, $sp, 128
+    .end add_prims_hook
+    .text
+    .set noreorder
+    .set noat
+    .globl link_inline_a_hook
+    .ent link_inline_a_hook
+link_inline_a_hook:
+    addiu   $sp, $sp, -128
+    sw      $1, 16($sp)
+    sw      $2, 20($sp)
+    sw      $3, 24($sp)
+    sw      $4, 28($sp)
+    sw      $5, 32($sp)
+    sw      $6, 36($sp)
+    sw      $7, 40($sp)
+    sw      $8, 44($sp)
+    sw      $9, 48($sp)
+    sw      $10, 52($sp)
+    sw      $11, 56($sp)
+    sw      $12, 60($sp)
+    sw      $13, 64($sp)
+    sw      $14, 68($sp)
+    sw      $15, 72($sp)
+    sw      $16, 76($sp)
+    sw      $24, 80($sp)
+    sw      $25, 84($sp)
+    sw      $28, 88($sp)
+    sw      $31, 92($sp)
+    mfhi    $8
+    mflo    $9
+    sw      $8, 100($sp)
+    sw      $9, 104($sp)
+    lw      $4, 32($sp)
+    lw      $5, 76($sp)
+    lui     $8, %hi(guest_host_ctx)
+    jal     gpu_link
+    lw      $28, %lo(guest_host_ctx)+4($8)
+    lw      $8, 100($sp)
+    lw      $9, 104($sp)
+    mthi    $8
+    mtlo    $9
+    lw      $1, 16($sp)
+    lw      $2, 20($sp)
+    lw      $3, 24($sp)
+    lw      $4, 28($sp)
+    lw      $5, 32($sp)
+    lw      $6, 36($sp)
+    lw      $7, 40($sp)
+    lw      $8, 44($sp)
+    lw      $9, 48($sp)
+    lw      $10, 52($sp)
+    lw      $11, 56($sp)
+    lw      $12, 60($sp)
+    lw      $13, 64($sp)
+    lw      $14, 68($sp)
+    lw      $15, 72($sp)
+    lw      $16, 76($sp)
+    lw      $24, 80($sp)
+    lw      $25, 84($sp)
+    lw      $28, 88($sp)
+    lw      $31, 92($sp)
+    lui     $26, %hi(g_link_ret_a)
+    lw      $26, %lo(g_link_ret_a)($26)
+    addiu   $sp, $sp, 128
+    jr      $26
+    nop
+    .end link_inline_a_hook
+    .text
+    .set noreorder
+    .set noat
+    .globl link_inline_b_hook
+    .ent link_inline_b_hook
+link_inline_b_hook:
+    addiu   $sp, $sp, -128
+    sw      $1, 16($sp)
+    sw      $2, 20($sp)
+    sw      $3, 24($sp)
+    sw      $4, 28($sp)
+    sw      $5, 32($sp)
+    sw      $6, 36($sp)
+    sw      $7, 40($sp)
+    sw      $8, 44($sp)
+    sw      $9, 48($sp)
+    sw      $10, 52($sp)
+    sw      $11, 56($sp)
+    sw      $12, 60($sp)
+    sw      $13, 64($sp)
+    sw      $14, 68($sp)
+    sw      $15, 72($sp)
+    sw      $16, 76($sp)
+    sw      $24, 80($sp)
+    sw      $25, 84($sp)
+    sw      $28, 88($sp)
+    sw      $31, 92($sp)
+    mfhi    $8
+    mflo    $9
+    sw      $8, 100($sp)
+    sw      $9, 104($sp)
+    lw      $4, 32($sp)
+    lw      $5, 76($sp)
+    lui     $8, %hi(guest_host_ctx)
+    jal     gpu_link
+    lw      $28, %lo(guest_host_ctx)+4($8)
+    lw      $8, 100($sp)
+    lw      $9, 104($sp)
+    mthi    $8
+    mtlo    $9
+    lw      $1, 16($sp)
+    lw      $2, 20($sp)
+    lw      $3, 24($sp)
+    lw      $4, 28($sp)
+    lw      $5, 32($sp)
+    lw      $6, 36($sp)
+    lw      $7, 40($sp)
+    lw      $8, 44($sp)
+    lw      $9, 48($sp)
+    lw      $10, 52($sp)
+    lw      $11, 56($sp)
+    lw      $12, 60($sp)
+    lw      $13, 64($sp)
+    lw      $14, 68($sp)
+    lw      $15, 72($sp)
+    lw      $16, 76($sp)
+    lw      $24, 80($sp)
+    lw      $25, 84($sp)
+    lw      $28, 88($sp)
+    lw      $31, 92($sp)
+    lui     $26, %hi(g_link_ret_b)
+    lw      $26, %lo(g_link_ret_b)($26)
+    addiu   $sp, $sp, 128
+    jr      $26
+    nop
+    .end link_inline_b_hook

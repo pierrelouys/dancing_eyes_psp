@@ -5,7 +5,7 @@
  *
  * Ordering-table links are 24-bit offsets of *host* addresses (the native libgpu code stores `p & 0xffffff`), so a link resolves
  * inside the 16 MiB window that holds guest RAM (the loader keeps guest RAM inside one such window).
- * @host 0x80078fc0 ClearOTag core (gpu_clear_ordering_table)   @host 0x800781f4 DrawOTag (gpu_draw_ordering_table)
+ * @host 0x80078fc0 ClearOTag core (no-op)   @host 0x800781f4 DrawOTag (no-op: packets are drawn by gpu_link)
  */
 #include "gpu.h"
 #include "loader.h"
@@ -110,14 +110,16 @@ static inline uint32_t pack_uv(uint32_t uv)
     return u | v << 16;
 }
 
+int gpu_texture_window_active(void) { return (E.win_mask_x | E.win_mask_y) != 0; }
+
 static void prim_polygon(const uint32_t *w, uint32_t cmd)          /* POLY_F3/F4/FT3/FT4/G3/G4/GT3/GT4: packet -> GE vertices */
 {
     const int quad = (cmd >> 3) & 1, tex = (cmd >> 2) & 1, gouraud = (cmd >> 4) & 1, semi = (cmd >> 1) & 1, raw = cmd & 1;
     const int stride = 1 + tex + gouraud;                          /* words per vertex */
     uint32_t clut = 0;
     if (tex) { clut = w[2] >> 16; set_texpage(w[2 + stride] >> 16); }
-    if (quad) S.quad++; else S.tri++;
     E.drew_since_present = 1;
+    if (quad) S.quad++; else S.tri++;
     GeVertex *o = gpu_ge_reserve(state_key(tex, semi, clut), quad ? 6 : 3);
     if (!o) return;
     const uint32_t flat = 0xff000000u | ((tex && raw) ? 0x808080u : (w[0] & 0xffffffu));
@@ -127,7 +129,7 @@ static void prim_polygon(const uint32_t *w, uint32_t cmd)          /* POLY_F3/F4
         d->color = (gouraud && i && !(tex && raw)) ? 0xff000000u | (p[-1] & 0xffffffu) : flat;
         d->xy = pack_xy(p[0]);
         d->uv = tex ? pack_uv(p[1]) : 0;
-        d->z = 0;
+        d->z = gpu_ge_z;
     }
     if (quad) { o[3] = o[1]; o[4] = o[2]; }                        /* triangles (0,1,2) and (1,2,3) */
 }
@@ -137,9 +139,10 @@ static void rect_tile(uint32_t key, int x, int y, int u, int v, int rw, int rh, 
     GeVertex *o = gpu_ge_reserve(key, 6);
     if (!o) return;
     const uint32_t l = (uint16_t)x, r = (uint16_t)(x + rw), t = (uint32_t)(uint16_t)y << 16, b = (uint32_t)(uint16_t)(y + rh) << 16;
+    const uint32_t z = gpu_ge_z;
     const uint32_t ul = (uint32_t)u, ur = (uint32_t)(u + rw), vt = (uint32_t)v << 16, vb = (uint32_t)(v + rh) << 16;
-    o[0] = (GeVertex){ ul | vt, color, l | t, 0 }; o[1] = o[3] = (GeVertex){ ur | vt, color, r | t, 0 };
-    o[2] = o[4] = (GeVertex){ ul | vb, color, l | b, 0 }; o[5] = (GeVertex){ ur | vb, color, r | b, 0 };
+    o[0] = (GeVertex){ ul | vt, color, l | t, z }; o[1] = o[3] = (GeVertex){ ur | vt, color, r | t, z };
+    o[2] = o[4] = (GeVertex){ ul | vb, color, l | b, z }; o[5] = (GeVertex){ ur | vb, color, r | b, z };
 }
 /* SPRT/TILE: sprites run past texel 255 and wrap (the page repeats: GE_REPEAT on a 256x256 page).  Cut into tiles of at most 256 texels per axis. */
 static void prim_rect(const uint32_t *w, uint32_t cmd)
@@ -169,8 +172,8 @@ static void line_segment(uint32_t xy0, uint32_t rgb0, uint32_t xy1, uint32_t rgb
     E.drew_since_present = 1;
     GeVertex *o = gpu_ge_reserve(state_key(0, semi, 0) | GE_LINE, 2);
     if (!o) return;
-    o[0] = (GeVertex){ 0, 0xff000000u | (rgb0 & 0xffffffu), pack_xy(xy0), 0 };
-    o[1] = (GeVertex){ 0, 0xff000000u | (rgb1 & 0xffffffu), pack_xy(xy1), 0 };
+    o[0] = (GeVertex){ 0, 0xff000000u | (rgb0 & 0xffffffu), pack_xy(xy0), gpu_ge_z };
+    o[1] = (GeVertex){ 0, 0xff000000u | (rgb1 & 0xffffffu), pack_xy(xy1), gpu_ge_z };
 }
 /* LINE_F2/G2 and the polyline forms: the whole line list is inside the packet, ending at the 0x5xxx5xxx terminator.  Returns the words used. */
 static uint32_t prim_line(const uint32_t *w, uint32_t n, uint32_t cmd)
@@ -196,7 +199,11 @@ void gpu_clear_rect(int x, int y, int rw, int rh, uint32_t rgb)     /* FILL (02)
 {
     rw = (rw + 0xf) & ~0xf;
     S.fill++;
-    if (gpu_ge_touches_area(x, y, rw, rh)) { gpu_ge_fill(x, y, rw, rh, rgb); E.drew_since_present = 1; }
+    if (gpu_ge_touches_area(x, y, rw, rh)) {
+        if (rw >= 320 && rh >= 224) gpu_ge_set_background(rgb);     /* screen clear: done when the frame opens, so it cannot wipe packets already drawn */
+        else gpu_ge_fill(x, y, rw, rh, rgb);
+        E.drew_since_present = 1;
+    }
     if (!gpu_ge_inside_area(x, y, rw, rh))                                                   /* outside the frame buffer: it is texture memory */
         vram_fill(x, y, rw, rh, (uint16_t)(((rgb & 0xff) >> 3) | (((rgb >> 8) & 0xff) >> 3 << 5) | (((rgb >> 16) & 0xff) >> 3 << 10)));
 }
@@ -219,7 +226,7 @@ static uint32_t command_words(uint32_t cmd)
     return cmd == 0x02 ? 3 : 1;
 }
 
-static uint32_t g_packet_faults;                                  /* bumped whenever gpu_run_packet drops or truncates a packet: lets the walker report the node that carried it */
+static uint32_t g_packet_faults;                                  /* bumped whenever gpu_run_packet drops or truncates a packet */
 
 /* One packet of n words (an ordering-table node body, a DR_ENV/DR_MODE/DR_AREA/DR_OFFSET packet, or a command array): every command in it is executed in place. */
 void gpu_run_packet(const uint32_t *w, uint32_t n)
@@ -259,64 +266,37 @@ void gpu_run_packet(const uint32_t *w, uint32_t n)
     }
 }
 
-/* ---- ordering tables ---- */
-static const uint32_t *packet_at(uint32_t addr24, uint32_t base, uint32_t hi, uint32_t words)
-{
-    const uint32_t host = hi | (addr24 & ~3u);
-    if (host < base || host + 4 + words * 4 > base + GUEST_RAM_SIZE) return 0;
-    return (const uint32_t *)(uintptr_t)host;
-}
-static uint32_t g_node_reports;
-extern volatile uint32_t g_hook_trace_all;
-static void walk_ordering_table(uint32_t head);
-void gpu_draw_ordering_table(uint32_t head)                       /* timed as GE build (GE submit nested inside is charged to itself) */
+/* ---- no ordering table: every routine that linked a packet now calls here and the packet is drawn at once ---- */
+#define OT_GUEST 0x802158e0u                                  /* two tables of 4096 words; only their addresses still carry a depth */
+void gpu_link(const void *entry, const uint32_t *packet)
 {
     const int perf_prev = perf_enter(PB_GE_BUILD);
-    walk_ordering_table(head);
+    const uint32_t off = ((uint32_t)(uintptr_t)entry - (uint32_t)(uintptr_t)loader_guest_to_host(OT_GUEST)) & 0x00ffffffu;
+    gpu_ge_z = off < 0x8000u ? gpu_z_from_slot((off & 0x3fffu) >> 2) : 0x7fffu;
+    const uint32_t n = packet[0] >> 24;
+    if (n) gpu_run_packet(packet + 1, n);
+    gpu_ge_z = 0x7fffu;
     perf_leave(perf_prev);
 }
-static void walk_ordering_table(uint32_t head)                       /* libgpu DrawOTag / PutDrawEnv: walk the linked list, executing each packet */
+void gpu_link_slot(const uint32_t *packet, int32_t slot)      /* @native jp:800674d4 */
 {
-    const uint32_t base = (uint32_t)(uintptr_t)loader_map()->ram, hi = base & 0xff000000u;
-    uint32_t addr = head & 0x00ffffffu, nodes = 0, prev_addr = 0xffffffu, prev_tag = 0;
-    for (; nodes < (1u << 20); nodes++) {
-        const uint32_t *hdr = packet_at(addr, base, hi, 0);
-        if (!hdr) { de_log("[gpu] ordering-table link %08x outside guest RAM", (unsigned)addr); return; }
-        uint32_t tag = *hdr, n = tag >> 24;
-        while (!n && (tag & 0x00ffffffu) != 0x00ffffffu) {              /* runs of empty table slots */
-            const uint32_t next = tag & 0x00fffffcu;
-            if ((hi | next) - base > GUEST_RAM_SIZE - 4u) break;        /* reported by packet_at above */
-            prev_addr = addr; prev_tag = tag; addr = next; nodes++;
-            hdr = (const uint32_t *)(uintptr_t)(hi | next); tag = *hdr; n = tag >> 24;
-        }
-        if (n) {
-            if (!packet_at(addr, base, hi, n)) { de_log("[gpu] packet at %08x (%u words) runs outside guest RAM", (unsigned)addr, (unsigned)n); return; }
-            const uint32_t faults_before = g_packet_faults;
-            gpu_run_packet(hdr + 1, n);
-            if (g_packet_faults != faults_before && g_node_reports < 24) {                 /* where did the chain reach a node nobody built this frame? */
-                char where[160];
-                g_node_reports++;
-                g_hook_trace_all = 1;                                                       /* from here every native hook entry/exit is logged: the process dies shortly after */
-                trace_describe_addr(hi | (addr & ~3u), where, sizeof where);
-                de_log("[gpu] BAD NODE #%u: node %08x (host %08x: %s) reached from node %08x (its tag %08x), head %08x, step %u; tag=%08x words: %08x %08x %08x %08x",
-                       (unsigned)g_node_reports, (unsigned)addr, (unsigned)(hi | (addr & ~3u)), where, (unsigned)prev_addr, (unsigned)prev_tag, (unsigned)(head & 0xffffffu), (unsigned)nodes,
-                       (unsigned)tag, (unsigned)hdr[1], (unsigned)(n > 1 ? hdr[2] : 0), (unsigned)(n > 2 ? hdr[3] : 0), (unsigned)(n > 3 ? hdr[4] : 0));
-            }
-        }
-        prev_addr = addr; prev_tag = tag;
-        if ((tag & 0x00ffffffu) == 0x00ffffffu) return;
-        addr = tag & 0x00ffffffu;
-    }
-    de_log("[gpu] ordering table did not terminate after %u nodes (last node %08x): corrupt link or a cycle", (unsigned)nodes, (unsigned)addr);
+    if (slot < 0 || slot >= 4096) return;
+    const uint32_t frame = *(const uint32_t *)(uintptr_t)loader_guest_to_host(0x802158d8u);
+    gpu_link((const uint8_t *)(uintptr_t)loader_guest_to_host(OT_GUEST) + (frame << 14) + (uint32_t)slot * 4u, packet);
 }
-void gpu_clear_ordering_table(uint32_t last, uint32_t n)         /* ClearOTag: reverse-linked table, `last` = address of the last entry */
+void gpu_link_two_slots(const uint32_t *p0, int32_t s0, const uint32_t *p1, int32_t s1)   /* @native jp:8006752c */
 {
-    if (!n) n = 0x10000;
-    const uint32_t base = (uint32_t)(uintptr_t)loader_map()->ram, hi = base & 0xff000000u;
-    for (uint32_t i = 0, a = last & 0x00ffffffu; i < n; i++, a -= 4) {
-        uint32_t *p = (uint32_t *)(uintptr_t)packet_at(a, base, hi, 0);
-        if (!p) { de_log("[gpu] ClearOTag table %08x outside guest RAM", (unsigned)a); return; }
-        *p = (i == n - 1) ? 0x00ffffffu : ((a - 4) & 0x00ffffffu);
+    if (s0 < 0 || s0 >= 4096) return;
+    gpu_link_slot(p0, s0);
+    gpu_link_slot(p1, s1);
+}
+void gpu_link_chain(const void *entry, const uint32_t *first, const uint32_t *last)        /* libgpu AddPrims */
+{
+    const uint32_t hi = (uint32_t)(uintptr_t)first & 0xff000000u;
+    for (int i = 0; i < 4096; i++) {
+        gpu_link(entry, first);
+        if (first == last) return;
+        first = (const uint32_t *)(uintptr_t)(hi | (*first & 0x00fffffcu));
     }
 }
 

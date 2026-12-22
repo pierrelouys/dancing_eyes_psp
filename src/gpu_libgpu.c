@@ -28,7 +28,8 @@ uint32_t guest_clear_image(const GuestRect *r, uint32_t red, uint32_t green, uin
     return 0;
 }
 uint32_t guest_move_image(const GuestRect *r, int x, int y) { gpu_copy_rect(r->x, r->y, x, y, r->w, r->h); return 0; }
-uint32_t guest_draw_otag(const uint32_t *ot) { gpu_draw_ordering_table((uint32_t)(uintptr_t)ot); return 0; }
+uint32_t guest_draw_otag(const uint32_t *ot) { (void)ot; return 0; }        /* nothing to walk */
+uint32_t guest_draw_env(const uint32_t *packet) { gpu_run_packet(packet + 1, packet[0] >> 24); return 0; }
 
 /* ---- libgpu driver routines (the table at guest 0x800b8730), entered through the patches in kernel_traps.c ---- */
 #define GUEST_GP1_SHADOW 0x8020ef70u                        /* byte table of the last display command per number, read back by the driver's getctl2 */
@@ -47,12 +48,12 @@ uint32_t guest_ops_send_words(const uint32_t *words, uint32_t count)   /* 0x8007
 }
 uint32_t guest_ops_start_otag(const uint32_t *ot)          /* 0x80079810: run an ordering table */
 {
-    gpu_draw_ordering_table((uint32_t)(uintptr_t)ot);
+    (void)ot;
     return 0;
 }
 uint32_t guest_ops_clear_otag(const uint32_t *table, uint32_t count)   /* 0x80078fc0 ClearOTag core: reverse-linked table of count entries */
 {
-    gpu_clear_ordering_table((uint32_t)(uintptr_t)table + (count << 2) - 4, count);
+    (void)table; (void)count;
     return 0;
 }
 uint32_t guest_ops_get_info(uint32_t type) { return gpu_get_info(type) & 0xffffffu; }                                     /* 0x80079854 */
