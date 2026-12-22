@@ -10,7 +10,7 @@
 #define LINE_MAX   400
 #define TAIL_LINES 48
 #define TAIL_WIDTH 100
-#define SAMPLE_MASK 0xffu
+#define SAMPLE_MASK 0xfffu
 
 typedef struct { uint32_t seq, t_us; const char *fmt; uint32_t a[6]; uint32_t cat; } RingEvent;
 
@@ -22,7 +22,7 @@ static int g_unlocked;
 static char g_tail[TAIL_LINES][TAIL_WIDTH];
 static volatile uint32_t g_tail_pos;
 volatile uint32_t de_log_count[LC_COUNT];
-static uint32_t g_budget[LC_COUNT] = { 2000, 2000, 600, 6000, 12000, 2000, 3000, 2000, 1200, 4000, 1000, 1000 };
+static uint32_t g_budget[LC_COUNT] = { 2000, 2000, 100, 100, 100, 50, 100, 50, 100, 100, 1000, 1000 };
 static uint8_t  g_budget_notice[LC_COUNT];
 static const char *const k_cat[LC_COUNT] = { "main", "loader", "rom", "bios", "hw", "dev", "gpu", "dma", "ge", "gte", "fault", "mon" };
 

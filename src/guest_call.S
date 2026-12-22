@@ -8,6 +8,22 @@
     .set noat
     .text
     .align 2
+/* call_on_stack(sp, fn): run a host C function on another stack */
+    .globl call_on_stack
+    .ent call_on_stack
+call_on_stack:
+    move    $t0, $sp
+    addiu   $sp, $a0, -64
+    sw      $ra, 60($sp)
+    sw      $t0, 56($sp)
+    jalr    $a1
+    nop
+    lw      $ra, 60($sp)
+    lw      $t0, 56($sp)
+    jr      $ra
+    move    $sp, $t0
+    .end call_on_stack
+
     .globl guest_call
     .ent guest_call
 guest_call:
@@ -685,28 +701,74 @@ ops_clear_otag_hook:
     addiu   $sp, $sp, 96
 .Lpx_done\@:
     .endm
+    .macro HOOK_SAVE_LIVE                                    /* hand-written game code keeps values live across calls to the routines we replace: keep all but v0 */
+    addiu   $sp, $sp, -96
+    sw      $1, 16($sp)
+    sw      $3, 20($sp)
+    sw      $4, 24($sp)
+    sw      $5, 28($sp)
+    sw      $6, 32($sp)
+    sw      $7, 36($sp)
+    sw      $8, 40($sp)
+    sw      $9, 44($sp)
+    sw      $10, 48($sp)
+    sw      $11, 52($sp)
+    sw      $12, 56($sp)
+    sw      $13, 60($sp)
+    sw      $14, 64($sp)
+    sw      $15, 68($sp)
+    sw      $24, 72($sp)
+    sw      $25, 76($sp)
+    mfhi    $1
+    sw      $1, 80($sp)
+    mflo    $1
+    sw      $1, 84($sp)
+    .endm
+    .macro HOOK_RESTORE_LIVE
+    lw      $1, 80($sp)
+    mthi    $1
+    lw      $1, 84($sp)
+    mtlo    $1
+    lw      $1, 16($sp)
+    lw      $3, 20($sp)
+    lw      $4, 24($sp)
+    lw      $5, 28($sp)
+    lw      $6, 32($sp)
+    lw      $7, 36($sp)
+    lw      $8, 40($sp)
+    lw      $9, 44($sp)
+    lw      $10, 48($sp)
+    lw      $11, 52($sp)
+    lw      $12, 56($sp)
+    lw      $13, 60($sp)
+    lw      $14, 64($sp)
+    lw      $15, 68($sp)
+    lw      $24, 72($sp)
+    lw      $25, 76($sp)
+    .endm
     .macro GUEST_HOOK name, target
     .text
     .globl \name
     .ent \name
 \name:
+    HOOK_SAVE_LIVE
     HOOK_TRACE \name
     HOOK_PROF \name
-    addiu   $sp, $sp, -16
-    sw      $ra, 12($sp)
-    lui     $t0, %hi(g_perf_site)
-    sw      $ra, %lo(g_perf_site)($t0)        /* profiler: who called this hook (host ra, resolved to a guest address in the report) */
-    sw      $gp, 8($sp)
-    lui     $t0, %hi(guest_host_ctx)
-    lw      $gp, %lo(guest_host_ctx)+4($t0)
+    sw      $ra, 92($sp)
+    lui     $t4, %hi(g_perf_site)
+    sw      $ra, %lo(g_perf_site)($t4)        /* profiler: who called this hook */
+    sw      $gp, 88($sp)
+    lui     $t4, %hi(guest_host_ctx)
+    lw      $gp, %lo(guest_host_ctx)+4($t4)
     jal     \target
     nop
     HOOK_TRACE_EXIT \name
     HOOK_PROF_EXIT \name
-    lw      $gp, 8($sp)
-    lw      $ra, 12($sp)
+    lw      $gp, 88($sp)
+    lw      $ra, 92($sp)
+    HOOK_RESTORE_LIVE
     jr      $ra
-    addiu   $sp, $sp, 16
+    addiu   $sp, $sp, 96
     .end \name
     .endm
     GUEST_HOOK ops_get_info_hook, guest_ops_get_info
@@ -716,7 +778,6 @@ ops_clear_otag_hook:
     GUEST_HOOK ops_addque_hook, guest_ops_addque
     GUEST_HOOK ops_addque2_hook, guest_ops_addque2
     GUEST_HOOK ops_exeque_hook, guest_ops_exeque
-/* native GTE routines (gte_native.c): same entry wrapper */
     GUEST_HOOK gte_set_rotation_matrix_hook, gte_native_set_rotation_matrix
     GUEST_HOOK gte_set_light_matrix_hook, gte_native_set_light_matrix
     GUEST_HOOK gte_set_color_matrix_hook, gte_native_set_color_matrix
@@ -735,33 +796,33 @@ ops_clear_otag_hook:
     GUEST_HOOK gte_box_outside_screen_hook, gte_native_box_outside_screen
     GUEST_HOOK gte_build_primitives_sorted_hook, gte_native_build_primitives_sorted
     GUEST_HOOK gte_build_primitives_fixed_slot_hook, gte_native_build_primitives_fixed_slot
-/* native GTE routines taking guest stack arguments 5..8 (at guest sp+16..28): loaded into t0..t3, where the EABI C function expects them */
     .macro GUEST_HOOK_STACK name, target
     .text
     .globl \name
     .ent \name
 \name:
+    HOOK_SAVE_LIVE
     HOOK_TRACE \name
     HOOK_PROF \name
-    addiu   $sp, $sp, -16
-    sw      $ra, 12($sp)
+    sw      $ra, 92($sp)
     lui     $t4, %hi(g_perf_site)
-    sw      $ra, %lo(g_perf_site)($t4)
-    sw      $gp, 8($sp)
-    lw      $t0, 32($sp)
-    lw      $t1, 36($sp)
-    lw      $t2, 40($sp)
-    lw      $t3, 44($sp)
+    sw      $ra, %lo(g_perf_site)($t4)        /* profiler: who called this hook */
+    sw      $gp, 88($sp)
+    lw      $t0, 112($sp)
+    lw      $t1, 116($sp)
+    lw      $t2, 120($sp)
+    lw      $t3, 124($sp)
     lui     $t4, %hi(guest_host_ctx)
     lw      $gp, %lo(guest_host_ctx)+4($t4)
     jal     \target
     nop
     HOOK_TRACE_EXIT \name
     HOOK_PROF_EXIT \name
-    lw      $gp, 8($sp)
-    lw      $ra, 12($sp)
+    lw      $gp, 88($sp)
+    lw      $ra, 92($sp)
+    HOOK_RESTORE_LIVE
     jr      $ra
-    addiu   $sp, $sp, 16
+    addiu   $sp, $sp, 96
     .end \name
     .endm
     GUEST_HOOK gte_transform_packed_vertices_hook, gte_native_transform_packed_vertices

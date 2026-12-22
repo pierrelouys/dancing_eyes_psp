@@ -25,6 +25,7 @@ static PrimEnv E;
 
 static struct { uint32_t packets, tri, quad, rect, line, fill, vram_up, vram_copy, env, frames, drawn_frames; } S;   /* per-frame counters */
 
+static uint8_t g_slot_links[4096] __attribute__((aligned(64)));   /* links made into each table slot this frame */
 static inline int sx11(uint32_t w) { return (int32_t)(w << 21) >> 21; }
 static inline int sy11(uint32_t w) { return (int32_t)(w << 5) >> 21; }
 
@@ -50,7 +51,7 @@ void gpu_display_command(uint32_t word)
                    (unsigned)S.tri, (unsigned)S.quad, (unsigned)S.rect, (unsigned)S.line, (unsigned)S.fill, (unsigned)S.vram_up, (unsigned)S.vram_copy, (unsigned)S.env, (unsigned)S.packets,
                    E.drew_since_present ? "presented" : "nothing drawn (no present)");
         S.tri = S.quad = S.rect = S.line = S.fill = S.vram_up = S.vram_copy = S.env = S.packets = 0;
-        if (E.drew_since_present) { gpu_ge_present(); E.drew_since_present = 0; S.drawn_frames++; }
+        if (E.drew_since_present) { gpu_ge_present(); E.drew_since_present = 0; S.drawn_frames++; memset(g_slot_links, 0, sizeof g_slot_links); }
         break;
     case 0x08: {
         static const int widths[4] = { 256, 320, 512, 640 };
@@ -268,11 +269,21 @@ void gpu_run_packet(const uint32_t *w, uint32_t n)
 
 /* ---- no ordering table: every routine that linked a packet now calls here and the packet is drawn at once ---- */
 #define OT_GUEST 0x802158e0u                                  /* two tables of 4096 words; only their addresses still carry a depth */
+/* Order inside one table slot: the console prepends, so a packet linked LATER is drawn first and lies UNDER the earlier ones.  A slot
+ * spans 16 depth values; each link takes the next lower one, so a later see-through packet (the HUD panel behind the item icons) fails
+ * the depth test against what was linked before it.  Past 15 links the rest share the last value. */
+#define SLOT_SUB_MAX 14u
+static uint32_t slot_depth(uint32_t slot)
+{
+    const uint32_t sub = g_slot_links[slot];
+    if (sub < SLOT_SUB_MAX) g_slot_links[slot] = (uint8_t)(sub + 1u);
+    return (uint16_t)(gpu_z_from_slot(slot) - sub);
+}
 void gpu_link(const void *entry, const uint32_t *packet)
 {
     const int perf_prev = perf_enter(PB_GE_BUILD);
     const uint32_t off = ((uint32_t)(uintptr_t)entry - (uint32_t)(uintptr_t)loader_guest_to_host(OT_GUEST)) & 0x00ffffffu;
-    gpu_ge_z = off < 0x8000u ? gpu_z_from_slot((off & 0x3fffu) >> 2) : 0x7fffu;
+    gpu_ge_z = off < 0x8000u ? slot_depth((off & 0x3fffu) >> 2) : 0x7fffu;
     const uint32_t n = packet[0] >> 24;
     if (n) gpu_run_packet(packet + 1, n);
     gpu_ge_z = 0x7fffu;

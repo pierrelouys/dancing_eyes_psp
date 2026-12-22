@@ -12,9 +12,7 @@
  *             SAS's job); the words the BIOS would have filled are given their idle value here: the input mailbox 0xbd02..0xbd0e = 0xffff
  *             (arcade inputs are active low: nothing pressed, switches off).
  * rombank     guest 0x1fa10020..0x1fa1002f, eight bank registers -> data_rom_select() (data_rom.c).
- * keycus      guest 0x1fa20000..0x1fa2001f, Namco key chip C431.  The game runs two challenges at boot (one for each phase of the chip) and
- *             polls the answers: after a write to +0x18 the chip answers phase 0 {+0x10=0, +8=4, +0=0x301} until the game writes 0x9e61 to
- *             +0, then phase 1 {+0x10=3, +8=0x207, +0=0x607}.  Values taken from the polling loops at 0x8005b928 / 0x8005ba20 / 0x8005d4d0.
+ * keycus      guest 0x1fa20000..0x1fa2001f, Namco key chip C431: two challenges at boot, then binary-to-decimal for the on-screen clocks.
  *
  * @shim hw:postport:*
  * @shim hw:memctrl:*
@@ -82,23 +80,34 @@ static void rombank_write(uint32_t g, int bytes, uint32_t v)
 /* ---- key chip C431 ---- */
 #define KEY_LO 0x1fa20000u
 #define KEY_HI 0x1fa20020u
-static struct { uint16_t reg[16]; int phase; } g_key;
+#define KEY_ID            431u      /* answer to the first boot challenge */
+#define KEY_UNLOCK        0x9e61u   /* p1 value that switches the chip to number conversion */
+/* Parameters: p1 = +0x00, p2 = +0x08, p3 = +0x18.  Answer: the five decimal digits of a value, two per 16-bit word
+ * (+0x00 = tens:units, +0x08 = thousands:hundreds, +0x10 = ten-thousands).  Unlocked, the value is p3: the game shows its clocks
+ * through this (guest 0x80060354 writes the seconds to +0x18 and reads the digits back).  Behaviour as MAME's keycus_c431. */
+static struct { uint16_t p1, p2, p3; } g_key;
+static uint32_t keycus_digits(uint32_t offset)
+{
+    const int unlocked = g_key.p1 == KEY_UNLOCK;
+    if (g_key.p2 || !(unlocked || ((g_key.p1 == 0 || g_key.p1 == 0xab50u) && g_key.p3 == 0x7fffu))) return 0;
+    const uint32_t v = unlocked ? g_key.p3 : KEY_ID;
+    if (offset == 0x00) return (v % 10u) | ((v / 10u % 10u) << 8);
+    if (offset == 0x08) return (v / 100u % 10u) | ((v / 1000u % 10u) << 8);
+    if (offset == 0x10) return v / 10000u % 10u;
+    return 0;
+}
 static uint32_t keycus_read(uint32_t g, int bytes)
 {
-    const uint32_t o = g - KEY_LO;
-    const uint16_t h = g_key.reg[o >> 1];
+    const uint32_t o = g - KEY_LO, h = keycus_digits(o & ~1u);
     return bytes == 1 ? (o & 1 ? h >> 8 : h & 0xffu) : h;
 }
 static void keycus_write(uint32_t g, int bytes, uint32_t v)
 {
     const uint32_t o = g - KEY_LO;
-    if (bytes != 2) { de_log("[keycus] %d-byte write at %08x ignored", bytes, g); return; }
-    g_key.reg[o >> 1] = (uint16_t)v;
-    de_log("[dev] keycus write +%02x = %04x (phase %d)", (unsigned)o, (unsigned)v, g_key.phase);
-    if (o == 0x18) {                                              /* challenge: the chip answers at once */
-        const int p = g_key.phase;
-        g_key.reg[8] = p ? 3 : 0; g_key.reg[4] = p ? 0x207 : 4; g_key.reg[0] = p ? 0x607 : 0x301;
-    } else if (o == 0 && v == 0x9e61) { g_key.phase = 1; de_log("[dev] keycus: game acknowledged phase 0, answering phase 1 from now on"); }           /* the game acknowledges phase 0 */
+    if (bytes == 2 && o == 0x00) g_key.p1 = (uint16_t)v;
+    else if (bytes == 2 && o == 0x08) g_key.p2 = (uint16_t)v;
+    else if (bytes == 2 && o == 0x18) g_key.p3 = (uint16_t)v;
+    else de_log("[keycus] unexpected %d-byte write of %x at +%02x", bytes, (unsigned)v, (unsigned)o);
 }
 
 /* ---- interrupt controller (I_STAT 0x1f801070, I_MASK 0x1f801074) --------------------------------------------------------------------

@@ -219,3 +219,14 @@
 2026-12-21: depth buffer decides all visibility: every list packet gets its slot depth, opaque model polygons get per-vertex depth (morphed and fixed-slot too), semi-transparent tests without writing, fills bypass; NOT built or run
 2026-12-21: ordering-table walk removed; all link sites draw at once (gpu_link); DrawOTag/ClearOTag are no-ops; semi-transparency deferred to present; screen clear applied at frame open; fixes table address used for slot depth; NOT built or run
 2026-12-21: depth value is the game's table slot, one per polygon (models included), linear mapping; GE transform path for models removed; semi-transparent uses GEQUAL; NOT built or run
+2026-12-22: clock stuck at 767: keycus model returned the fixed boot answer to the game's binary-to-decimal requests; C431 now converts the written value (devices.c); NOT built or run
+2026-12-22: bottom-left panel covering its icons: packets in one table slot now take descending depth in link order (gpu_prim.c); NOT built or run
+2026-12-22: ROM loading: any zip name, chips found by CRC across all zips; compressed chips unpacked once to romcache/ (audio stutter: each wave read inflated dc1wave.8k from its start on the sound thread); README added; NOT built or run
+2026-12-22: real-HW power-off: crash handler entered kernel memory from user mode; now copies regs out and runs user-side, not installed under PSPLINK; FPU traps off; 'nosound' file switch; sound grain log lines; cause of the fault itself still unknown; NOT built or run
+2026-12-22: hard-freeze probes before boot entry (sound idle, syscalls on guest stack, first BIOS call); removed nosound switch and FPU change; NOT built or run
+2026-12-22: freeze was syscalls with sp outside the thread stack; game now runs on a thread whose stack contains guest RAM; NOT built or run
+2026-12-22: 0x8002032c on the game thread: working directory is per thread; game and sound threads now chdir to the game folder; NOT built or run
+2026-12-22: game thread found asleep after first SquareRootSeed call (likely a crash); crash handler now installed under PSPLINK too and runs on a thread stack, report goes to de_log.txt; NOT built or run
+2026-12-22: crash at 8007537c (t7 clobbered across SquareRootSeed hook); GUEST_HOOK wrappers now preserve every register but v0, plus hi/lo; NOT built or run
+2026-12-22: link error: restored the 25 GUEST_HOOK declarations cut from guest_call.S; NOT built or run
+2026-12-22: real-HW start screen crawl: per-call trace lines over host0 cut to a small live budget (flight recorder unchanged); NOT built or run

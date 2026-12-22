@@ -102,7 +102,6 @@
 #define REG_FP       (REG_FIR + 4)
 
 	.extern _pspDebugExceptRegs
-	.extern _pspDebugTrapEntry
 
 	.global pspDebugResumeFromException
 	.ent    pspDebugResumeFromException
@@ -222,7 +221,21 @@ _pspDebugExceptionHandler:
 
 	sw			$sp, REG_FP($v0)
 
-	la		$2, _pspDebugTrapEntry
+	# eret returns to user mode, which cannot execute or read kernel memory: copy the registers out and enter the user handler
+	la		$2, _pspDebugExceptRegs
+	lui		$3, %hi(g_user_regs)
+	lw		$3, %lo(g_user_regs)($3)
+	move	$4, $3
+	li		$5, 79			# words up to and including REG_FP
+.Lcopy_regs:
+	lw		$6, 0($2)
+	addiu	$2, $2, 4
+	addiu	$5, $5, -1
+	sw		$6, 0($3)
+	bne		$5, $0, .Lcopy_regs
+	addiu	$3, $3, 4
+	lui		$2, %hi(g_user_handler)
+	lw		$2, %lo(g_user_handler)($2)
 	mtc0	$2, $14
 	nop
 	nop

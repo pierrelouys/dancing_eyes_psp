@@ -1,9 +1,14 @@
+/* rom.c - see rom.h.  miniz reads the zip directories and does the one-time unpacking; run-time reads are plain file reads. */
 #include "memory_meter.h"
 #include "rom.h"
 #include "rom_codec.h"
 #include "de_log.h"
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
 #if defined(__has_include)
 # if __has_include(<miniz.h>)
 #  include <miniz.h>
@@ -13,144 +18,220 @@
 #else
 # include <miniz.h>
 #endif
-static mz_zip_archive g_zip;
-static FILE *g_fp;            /* second handle on the zip: direct reads of members stored without compression */
-static int  g_open;
-static char g_err[192];
+
+#define CACHE_DIR  "romcache"
+#define PATH_LEN   256
+#define HANDLES    4
+
+/* the Japan set (MAME danceyes 0.289 = danceyesj 0.139u1) */
+typedef struct { const char *name; uint32_t size, crc; } Chip;
+static const Chip k_chips[] = {
+    { "dc1rom0l.ic5", 0x200000, 0x8b5b4b13u }, { "dc1rom0u.ic6", 0x200000, 0x93ca9bd0u },
+    { "dc1rom1l.ic3", 0x200000, 0x380e0282u }, { "dc1rom1u.ic8", 0x200000, 0x47d966a7u },
+    { "dc1rom2l.ic4", 0x200000, 0x8f130220u }, { "dc1rom2u.ic7", 0x200000, 0x24514dc6u },
+    { "dc1rom3l.ic1", 0x200000, 0xa76bcd4cu }, { "dc1rom3u.ic9", 0x200000, 0x1405d123u },
+    { "dc1sprog.6d",  0x040000, 0x96cd7788u }, { "dc1wave.8k",   0x400000, 0x8ba0f6a7u },
+    { "dc1vera.2f",   0x100000, 0x25a2f06fu }, { "dc1vera.2j",   0x100000, 0x28e4cb3du },
+    { "dc1vera.2k",   0x100000, 0xbdd9484eu }, { "dc1vera.2l",   0x100000, 0xb164ad67u },
+};
+#define CHIPS ((int)(sizeof k_chips / sizeof k_chips[0]))
+
+typedef struct {
+    char path[PATH_LEN];      /* the file that holds the chip's bytes: a zip (stored member) or a cache file */
+    char zip[PATH_LEN];       /* where it was found */
+    uint32_t base, crc, index, header;
+    uint8_t found, exact, method;
+} Where;
+static Where    g_at[CHIPS];
+static struct { FILE *fp; char path[PATH_LEN]; uint32_t used; } g_h[HANDLES];
+static uint32_t g_tick;
+static int      g_open;
+static char     g_err[512];
+static RomNotice g_notice;
+
 const char *rom_error(void) { return g_err; }
+void rom_set_notice(RomNotice notice) { g_notice = notice; }
+
+void rom_close(void)
+{
+    for (int i = 0; i < HANDLES; i++) if (g_h[i].fp) { fclose(g_h[i].fp); g_h[i].fp = NULL; }
+    memset(g_at, 0, sizeof g_at);
+    g_open = 0;
+}
+
+static const char *base_name(const char *path) { const char *s = strrchr(path, '/'); return s ? s + 1 : path; }
+
+/* note every needed chip this zip holds; a CRC match beats a name match */
+static void index_zip(const char *path)
+{
+    mz_zip_archive zip;
+    mz_zip_zero_struct(&zip);
+    if (!mz_zip_reader_init_file(&zip, path, 0)) { de_log("[rom] %s: not a readable zip, skipped", path); return; }
+    const mz_uint n = mz_zip_reader_get_num_files(&zip);
+    unsigned used = 0;
+    for (mz_uint i = 0; i < n; i++) {
+        mz_zip_archive_file_stat st;
+        if (!mz_zip_reader_file_stat(&zip, i, &st) || st.m_is_directory) continue;
+        for (int c = 0; c < CHIPS; c++) {
+            const int exact = st.m_crc32 == k_chips[c].crc;
+            if (st.m_uncomp_size != k_chips[c].size || (!exact && strcasecmp(base_name(st.m_filename), k_chips[c].name))) continue;
+            if (g_at[c].found && (g_at[c].exact || !exact)) continue;
+            Where *w = &g_at[c];
+            snprintf(w->zip, sizeof w->zip, "%s", path);
+            w->found = 1; w->exact = (uint8_t)exact; w->crc = st.m_crc32; w->index = i;
+            w->method = (uint8_t)st.m_method; w->header = (uint32_t)st.m_local_header_ofs;
+            used++;
+        }
+    }
+    mz_zip_reader_end(&zip);
+    de_log("[rom] %s: %u members, %u chips taken", path, (unsigned)n, used);
+}
+
+static size_t write_chunk(void *file, mz_uint64 ofs, const void *buf, size_t n) { (void)ofs; return fwrite(buf, 1, n, (FILE *)file); }
+
+/* compressed member -> romcache/<crc>.bin, written under a temporary name so that an interrupted run cannot leave a short file behind */
+static int unpack(int c)
+{
+    Where *w = &g_at[c];
+    char tmp[PATH_LEN];
+    snprintf(w->path, sizeof w->path, CACHE_DIR "/%08x.bin", (unsigned)w->crc);
+    w->base = 0;
+    struct stat st;
+    if (!stat(w->path, &st) && (uint32_t)st.st_size == k_chips[c].size) return 0;
+    char line[96];
+    snprintf(line, sizeof line, "Unpacking %s (first start only)", k_chips[c].name);
+    if (g_notice) g_notice(line);
+    de_log("[rom] %s from %s -> %s", k_chips[c].name, w->zip, w->path);
+    mkdir(CACHE_DIR, 0777);
+    snprintf(tmp, sizeof tmp, CACHE_DIR "/%08x.tmp", (unsigned)w->crc);
+    mz_zip_archive zip;
+    mz_zip_zero_struct(&zip);
+    if (!mz_zip_reader_init_file(&zip, w->zip, 0)) { snprintf(g_err, sizeof g_err, "cannot reopen %s", w->zip); return -1; }
+    FILE *fp = fopen(tmp, "wb");
+    int ok = fp && mz_zip_reader_extract_to_callback(&zip, w->index, write_chunk, fp, 0);   /* verifies the CRC-32 */
+    if (fp && fclose(fp)) ok = 0;
+    if (!ok) snprintf(g_err, sizeof g_err, "cannot unpack %s from %s (%s; %u MB free needed)", k_chips[c].name, w->zip,
+                      mz_zip_get_error_string(mz_zip_get_last_error(&zip)), 24u);
+    mz_zip_reader_end(&zip);
+    if (ok) { remove(w->path); if (rename(tmp, w->path)) { snprintf(g_err, sizeof g_err, "cannot rename %s", tmp); ok = 0; } }
+    if (!ok) remove(tmp);
+    return ok ? 0 : -1;
+}
+
+/* stored member: the data starts after its local header */
+static int locate_stored(int c)
+{
+    Where *w = &g_at[c];
+    uint8_t h[30];
+    FILE *fp = fopen(w->zip, "rb");
+    const int ok = fp && !fseek(fp, (long)w->header, SEEK_SET) && fread(h, 1, sizeof h, fp) == sizeof h;
+    if (fp) fclose(fp);
+    if (!ok) { snprintf(g_err, sizeof g_err, "%s: header of %s unreadable", w->zip, k_chips[c].name); return -1; }
+    snprintf(w->path, sizeof w->path, "%s", w->zip);
+    w->base = w->header + 30u + (h[26] | h[27] << 8) + (h[28] | h[29] << 8);
+    return 0;
+}
+
 int rom_open(const char *path)
 {
     rom_close();
-    mz_zip_zero_struct(&g_zip);
-    if (!mz_zip_reader_init_file(&g_zip, path, 0)) {
-        snprintf(g_err, sizeof g_err, "cannot open %s: %s", path, mz_zip_get_error_string(mz_zip_get_last_error(&g_zip)));
-        return -1;
+    DIR *d = opendir(path);
+    if (d) {
+        for (struct dirent *e; (e = readdir(d)) != NULL; ) {
+            const size_t len = strlen(e->d_name);
+            if (len < 4 || strcasecmp(e->d_name + len - 4, ".zip")) continue;
+            char full[PATH_LEN];
+            if (!strcmp(path, ".")) snprintf(full, sizeof full, "%s", e->d_name);
+            else snprintf(full, sizeof full, "%s/%s", path, e->d_name);
+            index_zip(full);
+        }
+        closedir(d);
+    } else index_zip(path);
+
+    size_t at = (size_t)snprintf(g_err, sizeof g_err, "ROM chips missing:");
+    int missing = 0;
+    for (int c = 0; c < CHIPS; c++) if (!g_at[c].found) {
+        missing++;
+        if (at < sizeof g_err) at += (size_t)snprintf(g_err + at, sizeof g_err - at, " %s", k_chips[c].name);
     }
-    g_fp = fopen(path, "rb");
+    if (missing) return -1;
+    for (int c = 0; c < CHIPS; c++) {
+        if (!g_at[c].exact) de_log("[rom] %s: CRC %08x, the Japan set has %08x - untested data", k_chips[c].name, (unsigned)g_at[c].crc, (unsigned)k_chips[c].crc);
+        if (g_at[c].method ? unpack(c) : locate_stored(c)) return -1;
+    }
     g_open = 1;
-    de_log("[rom] opened %s: %u members, direct handle %s", path, (unsigned)mz_zip_reader_get_num_files(&g_zip), g_fp ? "ok" : "FAILED (stored members will be inflated)");
+    de_log("[rom] all %d chips ready", CHIPS);
     return 0;
 }
-static void range_streams_free(void);
-void rom_close(void) { range_streams_free(); if (g_fp) { fclose(g_fp); g_fp = NULL; } if (g_open) { mz_zip_reader_end(&g_zip); g_open = 0; } }
+
+static int chip_of(const char *name)
+{
+    for (int c = 0; c < CHIPS; c++) if (!strcmp(k_chips[c].name, name)) return c;
+    return -1;
+}
+
+static FILE *handle_for(const char *path)          /* a few files stay open; the least recently used makes room */
+{
+    int slot = 0;
+    for (int i = 0; i < HANDLES; i++) {
+        if (g_h[i].fp && !strcmp(g_h[i].path, path)) { g_h[i].used = ++g_tick; return g_h[i].fp; }
+        if (!g_h[i].fp) slot = i;
+        else if (g_h[slot].fp && g_h[i].used < g_h[slot].used) slot = i;
+    }
+    if (g_h[slot].fp) fclose(g_h[slot].fp);
+    g_h[slot].fp = fopen(path, "rb");
+    if (g_h[slot].fp) { snprintf(g_h[slot].path, sizeof g_h[slot].path, "%s", path); g_h[slot].used = ++g_tick; }
+    return g_h[slot].fp;
+}
+
+int rom_read_range(const char *name, size_t off, size_t len, uint8_t *dst)
+{
+    const int c = chip_of(name);
+    if (!g_open || c < 0) { snprintf(g_err, sizeof g_err, "%s: not available", name); return -1; }
+    if (off > k_chips[c].size || len > k_chips[c].size - off) { snprintf(g_err, sizeof g_err, "%s: range %zu+%zu out of bounds", name, off, len); return -1; }
+    memory_meter_probe_lock();                        /* also serialises the handles: game and sound threads both read */
+    FILE *fp = handle_for(g_at[c].path);
+    const int ok = fp && !fseek(fp, (long)(g_at[c].base + off), SEEK_SET) && fread(dst, 1, len, fp) == len;
+    if (!ok) snprintf(g_err, sizeof g_err, "%s: read failed (%s)", name, g_at[c].path);
+    memory_meter_probe_unlock();
+    return ok ? 0 : -1;
+}
+
 uint8_t *rom_read(const char *name, size_t *len)
 {
-    if (!g_open) { snprintf(g_err, sizeof g_err, "ROM zip not open"); return NULL; }
-    void *p = mz_zip_reader_extract_file_to_heap(&g_zip, name, len, 0);   /* verifies the member's CRC-32 */
-    if (!p) snprintf(g_err, sizeof g_err, "%s: %s", name, mz_zip_get_error_string(mz_zip_get_last_error(&g_zip)));
-    return (uint8_t *)p;
+    const int c = chip_of(name);
+    if (!g_open || c < 0) { snprintf(g_err, sizeof g_err, "%s: not available", name); return NULL; }
+    uint8_t *p = (uint8_t *)malloc(k_chips[c].size);
+    if (!p) { snprintf(g_err, sizeof g_err, "%s: out of memory", name); return NULL; }
+    if (rom_read_range(name, 0, k_chips[c].size, p)) { free(p); return NULL; }
+    if ((uint32_t)mz_crc32(MZ_CRC32_INIT, p, k_chips[c].size) != g_at[c].crc) { snprintf(g_err, sizeof g_err, "%s: CRC mismatch", name); free(p); return NULL; }
+    *len = k_chips[c].size;
+    return p;
 }
+
 uint8_t *rom_read_pair(const char *even, const char *odd, size_t *len)
 {
-    size_t a = 0, b = 0; uint8_t *ea = rom_read(even, &a), *ob = NULL, *r = NULL;
-    if (!ea) return NULL;
-    ob = rom_read(odd, &b);
-    if (ob && a == b) r = rc_interleave(ea, ob, a);
-    else if (ob) snprintf(g_err, sizeof g_err, "%s / %s: size mismatch", even, odd);
-    mz_free(ea); if (ob) mz_free(ob);
+    size_t a = 0, b = 0;
+    uint8_t *e = rom_read(even, &a), *o = e ? rom_read(odd, &b) : NULL, *r = NULL;
+    if (o && a == b) r = rc_interleave(e, o, a);
+    free(e); free(o);
     if (r) *len = a * 2;
     return r;
 }
 
-/* Open inflate streams, kept between calls: the data ROM bank loads read each chip file front to back in 64 KiB steps, so a stream that is
- * still positioned at or before the requested offset just continues (re-inflating from the member start on every call made each step slower
- * than the last).  A request before the stream's position restarts that stream.  Four streams, replaced round-robin. */
-typedef struct { mz_zip_reader_extract_iter_state *it; int idx; size_t pos; } RangeStream;
-static RangeStream g_streams[4];
-static unsigned g_stream_next;
-static void range_stream_drop(RangeStream *rs) { if (rs->it) mz_zip_reader_extract_iter_free(rs->it); rs->it = NULL; rs->idx = -1; rs->pos = 0; }
-static void range_streams_free(void) { for (unsigned i = 0; i < 4; i++) range_stream_drop(&g_streams[i]); }
-static RangeStream *range_stream_for(const char *name, int idx, size_t off)
-{
-    (void)name;
-    for (unsigned i = 0; i < 4; i++) if (g_streams[i].it && g_streams[i].idx == idx) {
-        if (g_streams[i].pos <= off) return &g_streams[i];
-        range_stream_drop(&g_streams[i]);
-        break;
-    }
-    RangeStream *rs = NULL;
-    for (unsigned i = 0; i < 4; i++) if (!g_streams[i].it) { rs = &g_streams[i]; break; }
-    if (!rs) { rs = &g_streams[g_stream_next++ & 3u]; range_stream_drop(rs); }
-    rs->it = mz_zip_reader_extract_iter_new(&g_zip, (mz_uint)idx, 0);
-    if (!rs->it) return NULL;
-    rs->idx = idx; rs->pos = 0;
-    return rs;
-}
-
-/* Bytes [off, off+len) of a member, without loading the member.  A member stored uncompressed is read with one seek; a deflated one
- * is inflated from its start up to the range (CRC of the member is not checked for a partial read). */
-static int rom_read_range_locked(const char *name, size_t off, size_t len, uint8_t *dst);
-int rom_read_range(const char *name, size_t off, size_t len, uint8_t *dst)
-{
-    memory_meter_probe_lock();
-    const int rc = rom_read_range_locked(name, off, len, dst);
-    memory_meter_probe_unlock();
-    return rc;
-}
-static int rom_read_range_locked(const char *name, size_t off, size_t len, uint8_t *dst)
-{
-    if (!g_open) { snprintf(g_err, sizeof g_err, "ROM zip not open"); return -1; }
-    const int idx = mz_zip_reader_locate_file(&g_zip, name, NULL, 0);
-    mz_zip_archive_file_stat st;
-    if (idx < 0 || !mz_zip_reader_file_stat(&g_zip, (mz_uint)idx, &st)) { snprintf(g_err, sizeof g_err, "%s: not in the zip", name); return -1; }
-    if (off > st.m_uncomp_size || len > st.m_uncomp_size - off) { snprintf(g_err, sizeof g_err, "%s: range %zu+%zu beyond %llu", name, off, len, (unsigned long long)st.m_uncomp_size); return -1; }
-    de_trace(LC_ROM, "read_range %s off=%08x len=%08x method=%u (0 = stored: direct read, else inflate from the start)", (uint32_t)(uintptr_t)name, (uint32_t)off, (uint32_t)len, (uint32_t)st.m_method, 0, 0);
-    if (st.m_method == 0 && g_fp) {
-        uint8_t h[30];
-        if (fseek(g_fp, (long)st.m_local_header_ofs, SEEK_SET) || fread(h, 1, sizeof h, g_fp) != sizeof h) { snprintf(g_err, sizeof g_err, "%s: local header unreadable", name); return -1; }
-        const long data = (long)st.m_local_header_ofs + 30 + (h[26] | h[27] << 8) + (h[28] | h[29] << 8);
-        if (fseek(g_fp, data + (long)off, SEEK_SET) || fread(dst, 1, len, g_fp) != len) { snprintf(g_err, sizeof g_err, "%s: short read", name); return -1; }
-        return 0;
-    }
-    RangeStream *rs = range_stream_for(name, idx, off);
-    if (!rs) { snprintf(g_err, sizeof g_err, "%s: cannot start inflate", name); return -1; }
-    size_t skip = off - rs->pos, got = 0; int ok = 1;
-    while (skip && ok) { const size_t n = skip < len ? skip : len, r = mz_zip_reader_extract_iter_read(rs->it, dst, n); if (!r) ok = 0; skip -= r; rs->pos += r; }   /* dst is scratch while skipping */
-    while (ok && got < len) { const size_t r = mz_zip_reader_extract_iter_read(rs->it, dst + got, len - got); if (!r) ok = 0; got += r; rs->pos += r; }
-    if (!ok) { range_stream_drop(rs); snprintf(g_err, sizeof g_err, "%s: inflate ended early", name); return -1; }
-    return 0;
-}
-
-/* Interleave two chip files into dst in ONE pass over each (no whole-member buffers): out[2i] = even[off/2+i], out[2i+1] = odd[off/2+i].
- * off and len are byte positions in the interleaved image (both even).  Used for the program ROM so the load needs only 2 x 64 KiB of heap. */
-static mz_zip_reader_extract_iter_state *open_at(const char *name, size_t pos, uint8_t *scratch, size_t scratch_len)
-{
-    const int idx = mz_zip_reader_locate_file(&g_zip, name, NULL, 0);
-    mz_zip_reader_extract_iter_state *it = idx < 0 ? NULL : mz_zip_reader_extract_iter_new(&g_zip, (mz_uint)idx, 0);
-    while (it && pos) { const size_t n = pos < scratch_len ? pos : scratch_len, r = mz_zip_reader_extract_iter_read(it, scratch, n); if (!r) { mz_zip_reader_extract_iter_free(it); return NULL; } pos -= r; }
-    return it;
-}
-static int rom_read_pair_range_locked(const char *even, const char *odd, size_t off, size_t len, uint8_t *dst);
+/* out[2i] = even[off/2+i], out[2i+1] = odd[off/2+i]; off and len are byte positions in the interleaved image (both even) */
 int rom_read_pair_range(const char *even, const char *odd, size_t off, size_t len, uint8_t *dst)
 {
-    memory_meter_probe_lock();
-    const int rc = rom_read_pair_range_locked(even, odd, off, len, dst);
-    memory_meter_probe_unlock();
-    return rc;
-}
-static int rom_read_pair_range_locked(const char *even, const char *odd, size_t off, size_t len, uint8_t *dst)
-{
     enum { CH = 0x10000 };
-    if (!g_open) { snprintf(g_err, sizeof g_err, "ROM zip not open"); return -1; }
-    uint8_t *e = malloc(CH), *o = malloc(CH);
-    int rc = -1;
-    if (e && o) {
-        mz_zip_reader_extract_iter_state *ie = open_at(even, off / 2, e, CH), *io = open_at(odd, off / 2, o, CH);
-        if (ie && io) {
-            rc = 0;
-            for (size_t done = 0; done < len / 2 && !rc; ) {
-                const size_t n = len / 2 - done < CH ? len / 2 - done : CH;
-                size_t a = 0, b = 0;
-                while (a < n) { const size_t r = mz_zip_reader_extract_iter_read(ie, e + a, n - a); if (!r) break; a += r; }
-                while (b < n) { const size_t r = mz_zip_reader_extract_iter_read(io, o + b, n - b); if (!r) break; b += r; }
-                if (a < n || b < n) { snprintf(g_err, sizeof g_err, "%s / %s: ended early", even, odd); rc = -1; break; }
-                for (size_t i = 0; i < n; i++) { dst[(done + i) * 2] = e[i]; dst[(done + i) * 2 + 1] = o[i]; }
-                done += n;
-            }
-        } else snprintf(g_err, sizeof g_err, "%s / %s: cannot read", even, odd);
-        if (ie) mz_zip_reader_extract_iter_free(ie);
-        if (io) mz_zip_reader_extract_iter_free(io);
-    } else snprintf(g_err, sizeof g_err, "out of memory");
+    uint8_t *e = (uint8_t *)malloc(CH), *o = (uint8_t *)malloc(CH);
+    int rc = e && o ? 0 : -1;
+    if (rc) snprintf(g_err, sizeof g_err, "out of memory");
+    for (size_t done = 0; !rc && done < len / 2; ) {
+        const size_t n = len / 2 - done < CH ? len / 2 - done : CH;
+        if (rom_read_range(even, off / 2 + done, n, e) || rom_read_range(odd, off / 2 + done, n, o)) { rc = -1; break; }
+        for (size_t i = 0; i < n; i++) { dst[(done + i) * 2] = e[i]; dst[(done + i) * 2 + 1] = o[i]; }
+        done += n;
+    }
     free(e); free(o);
     return rc;
 }

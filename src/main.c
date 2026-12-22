@@ -6,6 +6,7 @@
 #include <pspkernel.h>
 #include <pspdisplay.h>
 #include <pspdebug.h>
+#include <pspiofilemgr.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -21,7 +22,8 @@
 
 PSP_MODULE_INFO("DancingEyesPSP", 0, 1, 0);   /* USER mode; kernel-only calls go through the embedded dekernel.prx (kernel_bridge.c) */
 PSP_MAIN_THREAD_ATTR(PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU);
-PSP_MAIN_THREAD_STACK_SIZE_KB(256);
+PSP_MAIN_THREAD_STACK_SIZE_KB(64);
+#define GAME_STACK_BYTES (GUEST_RAM_SIZE + 0x40000u)     /* guest RAM + 64 KiB alignment + host frames */
 /* The C heap must NOT swallow all user memory: the loader allocates guest RAM and the guest windows from the user partition afterwards. */
 PSP_HEAP_SIZE_KB(4608);     /* GE vertex pool/batch + miniz.  Image texels are partition blocks (gpu_partition_alloc): a bigger heap would move the guest block up and the virtual data-ROM window would run into guest RAM */
 
@@ -38,34 +40,75 @@ static void fatal(const char *why)
     if (!getcwd(cwd, sizeof cwd)) strcpy(cwd, "(unknown)");
     de_log("FATAL: %s (cwd=%s)", why, cwd);
     pspDebugScreenInit();
-    pspDebugScreenPrintf("Dancing Eyes PSP\n\n%s\n\nLooked for: %s/%s\n"
-                         "Put the MAME ROM set %s in the same folder as the game (EBOOT/PRX).\n\nPress HOME to quit.\n",
-                         why, cwd, ROM_ZIP_NAME, ROM_ZIP_NAME);
+    pspDebugScreenPrintf("Dancing Eyes PSP\n\n%s\n\nLooked in: %s\n"
+                         "Put the zipped MAME ROM set (Japan) in the same folder as the game (EBOOT/PRX).\n\nPress HOME to quit.\n",
+                         why, cwd);
     for (;;) sceKernelDelayThread(100 * 1000);
 }
 
-int main(int argc, char **argv)
+/* progress while compressed chips are unpacked (first start only) */
+static void rom_notice(const char *text)
 {
-        setup_callbacks();
-    de_log_init();
-    de_log("==== Dancing Eyes PSP trace %s %s ====", __DATE__, __TIME__);
+    static int shown;
+    if (!shown) { pspDebugScreenInit(); pspDebugScreenPrintf("Dancing Eyes PSP\n\n"); shown = 1; }
+    pspDebugScreenPrintf("%s\n", text);
+}
+
+extern void call_on_stack(uint32_t sp, void (*fn)(void));   /* guest_call.S */
+static void guest_stack_probe(void) { de_log("[probe] 2: log written from the guest stack"); }
+
+/* the PSP keeps the working directory per thread: every thread that opens files calls this first */
+static char g_game_dir[256];
+void de_enter_game_dir(void)
+{
+    if (!g_game_dir[0]) return;
+    const int rc = sceIoChdir(g_game_dir);
+    if (rc < 0) de_log("[main] sceIoChdir(%s) failed: 0x%08x", g_game_dir, (unsigned)rc);
+}
+
+/* the whole game runs here: this thread's stack holds guest RAM (loader.c) */
+static int game_thread(SceSize args, void *argp)
+{
+    (void)args;
+    const char *argv0 = *(const char **)argp;
+    de_enter_game_dir();
     { char cwd[256]; if (!getcwd(cwd, sizeof cwd)) strcpy(cwd, "(unknown)");
-      de_log("[main] argc=%d argv0=%s cwd=%s firmware=%08x", argc, argc > 0 && argv[0] ? argv[0] : "(none)", cwd, (unsigned)sceKernelDevkitVersion()); }
+      de_log("[main] argv0=%s cwd=%s firmware=%08x", argv0, cwd, (unsigned)sceKernelDevkitVersion()); }
     de_log("[main] user memory: %u KiB free, largest block %u KiB; main thread id %x", (unsigned)sceKernelTotalFreeMemSize() / 1024u, (unsigned)sceKernelMaxFreeMemSize() / 1024u, (unsigned)sceKernelGetThreadId());
     if (kernel_bridge_start()) fatal("kernel bridge (dekernel.prx) failed to load - needs CFW and a writable game folder");
     if (de_fault_install() < 0) fatal("could not register the exception handler through the kernel bridge");
     monitor_start(sceKernelGetThreadId());
-    DE_STEP("open the ROM zip (stays open: the data ROM is read from it at run time)");
-    if (rom_open(ROM_ZIP_NAME)) fatal(rom_error());
+    DE_STEP("find the ROM chips in the folder's zips (unpacks compressed ones once)");
+    rom_set_notice(rom_notice);
+    if (rom_open(".")) fatal(rom_error());
     DE_STEP("load + relocate the original game image");
     if (loader_load()) fatal(loader_error());
     memory_meter_start();
     if (sound_sas_start()) de_log("[main] sound driver did not start");
     perf_start(sceKernelGetThreadId());
+    /* probe 2: the last "[probe]" line in de_log.txt names the step that hangs the console */
+    de_log("[probe] 2: syscalls with sp in guest RAM");
+    call_on_stack((uint32_t)(uintptr_t)loader_map()->ram + 0x3ffff0u, guest_stack_probe);
+    de_log("[probe] 2 passed");
     DE_STEP("enter the game's boot code natively");
     const int rc = loader_run_boot();                       /* returns only if the game itself returns */
     de_log("[main] the game code RETURNED %d to the loader (it should never return: that is the crt0 falling off the end or a longjmp-style exit)", rc);
     de_log_ring_dump(300, "after the game returned"); de_log_commit();
+    sceKernelExitGame();
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    setup_callbacks();
+    de_log_init();
+    de_log("==== Dancing Eyes PSP trace %s %s ====", __DATE__, __TIME__);
+    const char *argv0 = argc > 0 && argv[0] ? argv[0] : "";
+    snprintf(g_game_dir, sizeof g_game_dir, "%s", argv0);
+    { char *slash = strrchr(g_game_dir, '/'); if (slash) slash[1] = 0; else g_game_dir[0] = 0; }
+    const int th = sceKernelCreateThread("de_game", game_thread, 0x20, GAME_STACK_BYTES, PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU, NULL);
+    if (th < 0 || sceKernelStartThread(th, sizeof argv0, &argv0) < 0) { de_log("FATAL: cannot start the game thread (0x%08x)", (unsigned)th); sceKernelDelayThread(3 * 1000 * 1000); }
+    else sceKernelWaitThreadEnd(th, NULL);
     sceKernelExitGame();
     return 0;
 }

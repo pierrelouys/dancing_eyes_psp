@@ -15,19 +15,15 @@ PSP_NO_CREATE_MAIN_THREAD();
  * handler (de_fault_thunk) with a pointer to them. */
 int sceKernelRegisterDefaultExceptionHandler(void *func);
 void _pspDebugExceptionHandler(void);
-void _pspDebugTrapEntry(void);
 PspDebugRegBlock _pspDebugExceptRegs;
-static PspDebugErrorHandler g_game_handler;
+/* read by dekernel_exception_asm.S: the game's handler and a user-memory copy of the registers */
+void *g_user_handler;
+PspDebugRegBlock *g_user_regs;
 
-void _pspDebugTrapEntry(void)
+int de_kernel_install_error_handler(void *handler, void *user_regs)
 {
-    if (g_game_handler) g_game_handler(&_pspDebugExceptRegs);
-    sceKernelExitDeleteThread(0);          /* the thread cannot continue after a fatal exception */
-}
-
-int de_kernel_install_error_handler(void *handler)
-{
-    g_game_handler = (PspDebugErrorHandler)handler;
+    g_user_handler = handler;
+    g_user_regs = (PspDebugRegBlock *)user_regs;
     return sceKernelRegisterDefaultExceptionHandler((void *)((unsigned)_pspDebugExceptionHandler | 0x80000000u));
 }
 

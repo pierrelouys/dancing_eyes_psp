@@ -6,7 +6,7 @@ typedef int (*DeKernelFn)(void);
 typedef int (*DeKernelParamFn)(void *);
 
 /* ---- exported by dekernel.prx (library "dekernel") ---- */
-int de_kernel_install_error_handler(void *handler);   /* sceKernelRegisterDefaultExceptionHandler via the SDK exception stub */
+int de_kernel_install_error_handler(void *handler, void *user_regs);   /* sceKernelRegisterDefaultExceptionHandler via the SDK exception stub */
 int de_kernel_call(DeKernelFn fn);                    /* run fn with kernel privilege */
 int de_kernel_call_param(DeKernelParamFn fn, void *param);
 

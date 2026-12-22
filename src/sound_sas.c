@@ -254,10 +254,12 @@ static int sound_thread(SceSize args, void *argp)
 {
     (void)args; (void)argp;
     unsigned clock = 0, buffer = 0;
+    de_enter_game_dir();
     for (;;) {
         for (clock += GRAIN * C76_TICK_HZ; clock >= PSP_SAS_SAMPLE_RATE; clock -= PSP_SAS_SAMPLE_RATE) c76_tick();
         __sceSasCore(&g_sas, g_mix[buffer]);
         g_grain++;
+        if (g_grain == 1 || g_grain == 16 || g_grain == 172) de_log("[snd] grain %u mixed", (unsigned)g_grain);
         sceAudioOutputPannedBlocking(g_channel, PSP_AUDIO_VOLUME_MAX, PSP_AUDIO_VOLUME_MAX, g_mix[buffer]);
         buffer ^= 1;
     }

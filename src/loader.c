@@ -32,13 +32,14 @@
 #define BOOT_ENTRY_OFF    0x38u                            /* entry word of the image header (ROM 0x20038) */
 #define PROGRAM_ROM_SIZE  0x200000u                         /* dc1vera.2l + dc1vera.2j interleaved */
 #define WIN_SIZE          0x310000u                        /* crt0 copy reads 0x8000 + 0x300000 bytes from the window */
+#define HOST_STACK_BYTES  0x20000u                         /* C frames above guest RAM on the game thread's stack */
 #define GUEST_GP          0xa0012ff0u                      /* set by the Sony kernel before it jumps to the game */
 
 extern unsigned guest_call(unsigned entry, unsigned guest_gp, unsigned guest_sp);
 extern void     bios_trampoline(void);          /* guest_call.S: target of every patched BIOS stub */
 
 static GuestMap g_map;
-static SceUID   g_block = -1, g_ram_block = -1;
+static SceUID   g_block = -1;
 static char     g_err[160];
 
 const char     *loader_error(void) { return g_err; }
@@ -69,18 +70,20 @@ int loader_load(void)
     de_log("[loader] user memory: %u KiB free, largest block %u KiB", (unsigned)sceKernelTotalFreeMemSize() / 1024, (unsigned)sceKernelMaxFreeMemSize() / 1024);
     const size_t image_len = PROGRAM_ROM_SIZE - IMAGE_ROM_OFFSET;       /* the program is read straight into the window: no whole-ROM buffer */
 
-    /* Guest RAM comes from the top of the user partition (one 16 MiB window, checked below): libgpu ordering-table links keep only the low 24 bits of a pointer,
-     * so every guest RAM address must share one top byte (gpu_registers.c rebuilds the host pointer from it).  The other windows
-     * (ROM mirror, devices, data ROM) are plain 64 KiB aligned and never appear in a link. */
-    g_ram_block = sceKernelAllocPartitionMemory(PSP_MEMORY_PARTITION_USER, "guestram", PSP_SMEM_High, GUEST_RAM_SIZE, NULL);
-    if (g_ram_block < 0) { return fail("cannot allocate guest RAM (0x%08x; user free %u KiB, largest block %u KiB)", g_ram_block, (unsigned)sceKernelTotalFreeMemSize() / 1024, (unsigned)sceKernelMaxFreeMemSize() / 1024); }
-    { const uint32_t lo = (uint32_t)(uintptr_t)sceKernelGetBlockHeadAddr(g_ram_block);       /* every OT link keeps 24 bits: RAM must not straddle a 16 MiB boundary */
-      if ((lo & 0xff000000u) != ((lo + GUEST_RAM_SIZE - 1) & 0xff000000u)) { return fail("guest RAM %08x straddles a 16 MiB window", lo); } }
+    /* Guest RAM lives INSIDE the calling thread's stack: the PSP hangs on a syscall made with sp outside the thread stack, and the game
+     * keeps its stacks in its own RAM.  Host frames stay at the top of the stack, guest RAM sits below them.  One 16 MiB window (checked):
+     * libgpu ordering-table links keep only the low 24 bits of a pointer. */
+    SceKernelThreadInfo ti; memset(&ti, 0, sizeof ti); ti.size = sizeof ti;
+    if (sceKernelReferThreadStatus(sceKernelGetThreadId(), &ti) < 0) return fail("cannot read the game thread's stack bounds");
+    volatile char here = 0;
+    const uint32_t ram = (uint32_t)((uintptr_t)&here - HOST_STACK_BYTES - GUEST_RAM_SIZE) & ~0xffffu;
+    if (ram < (uint32_t)(uintptr_t)ti.stack + 0x1000u) return fail("game thread stack too small for guest RAM (stack %08x size %x)", (unsigned)(uintptr_t)ti.stack, (unsigned)ti.stackSize);
+    if ((ram & 0xff000000u) != ((ram + GUEST_RAM_SIZE - 1) & 0xff000000u)) return fail("guest RAM %08x straddles a 16 MiB window", (unsigned)ram);
     const uint32_t total = WIN_SIZE + DEV_BLOCK_SIZE + FLASH_BLOCK_SIZE + DATAROM_RESIDENT_SIZE + 0x10000u;   /* the data ROM is streamed: only the directory pages the game reads directly (0x1f000000 and 0x1f150000) are resident */
     g_block = sceKernelAllocPartitionMemory(PSP_MEMORY_PARTITION_USER, "guest", PSP_SMEM_Low, total, NULL);
     if (g_block < 0) { return fail("cannot allocate %u bytes for guest memory (0x%08x)", total, g_block); }
     uint8_t *base = (uint8_t *)(((uintptr_t)sceKernelGetBlockHeadAddr(g_block) + 0xffffu) & ~(uintptr_t)0xffffu);
-    g_map.ram = (uint8_t *)sceKernelGetBlockHeadAddr(g_ram_block);
+    g_map.ram = (uint8_t *)(uintptr_t)ram;
     g_map.win = base;
     g_map.win_size = WIN_SIZE;
     g_map.dev = g_map.win + WIN_SIZE;                      /* guest 0x1fa00000..0x1fa3ffff: sysio+shared RAM, control, key chip, EEPROM */

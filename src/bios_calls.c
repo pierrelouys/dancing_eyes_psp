@@ -84,6 +84,8 @@ void bios_last_summary(char *out, size_t n) { snprintf(out, n, "%s | calls=%u", 
 static unsigned bios_dispatch_inner(unsigned a0, unsigned a1, unsigned a2, unsigned a3, unsigned table, unsigned function, unsigned guest_sp, unsigned guest_ra);
 unsigned bios_dispatch(unsigned a0, unsigned a1, unsigned a2, unsigned a3, unsigned table, unsigned function, unsigned guest_sp, unsigned guest_ra)
 {
+    static int reached;
+    if (!reached) { reached = 1; de_log("[probe] 3: first BIOS call reached C (sp %08x)", guest_sp); }
     perf_site(guest_ra);
     const int perf_prev = perf_enter(PB_BIOS);
     const unsigned perf_ret = bios_dispatch_inner(a0, a1, a2, a3, table, function, guest_sp, guest_ra);

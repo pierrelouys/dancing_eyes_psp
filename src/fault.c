@@ -9,9 +9,8 @@
 #include "fault.h"
 #include "kernel_bridge.h"
 
-static uint8_t g_fault_stack[16 * 1024] __attribute__((aligned(16)));
-uint32_t de_fault_stack_top;                       /* read by fault_entry.S */
 extern void de_fault_thunk(void);
+static PspDebugRegBlock g_fault_regs;              /* filled by the kernel helper */
 
 static const char *const k_cause[32] = { "Interrupt", "TLB modification", "TLB load/inst fetch", "TLB store", "Address error on load/inst fetch", "Address error on store",
     "Bus error (instruction fetch)", "Bus error (data)", "Syscall", "Breakpoint", "Reserved instruction", "Coprocessor unusable", "Arithmetic overflow",
@@ -19,9 +18,8 @@ static const char *const k_cause[32] = { "Interrupt", "TLB modification", "TLB l
 
 int de_fault_install(void)
 {
-    de_fault_stack_top = (uint32_t)(uintptr_t)(g_fault_stack + sizeof g_fault_stack - 16);
-    const int rc = kernel_bridge_ready() ? de_kernel_install_error_handler((void *)de_fault_thunk) : -1;   /* ExceptionManagerForKernel: only the kernel helper can register it */
-    de_log("[fault] exception handler installed (rc=%d), private stack %08x..%08x", rc, (unsigned)(uintptr_t)g_fault_stack, (unsigned)de_fault_stack_top);
+    const int rc = kernel_bridge_ready() ? de_kernel_install_error_handler((void *)de_fault_thunk, &g_fault_regs) : -1;   /* ExceptionManagerForKernel: only the kernel helper can register it */
+    de_log("[fault] exception handler installed (rc=%d)", rc);
     return rc;
 }
 
