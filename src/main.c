@@ -2,7 +2,7 @@
  * The original R3000 game code is loaded from the program ROM, relocated once, and RUN NATIVELY on the Allegrex (loader.c).
  * Everything hardware-facing is C written for the PSP: GPU -> GE, GTE -> VFPU, BIOS and board devices -> C.
  * This file only sets up the module, loads the ROM set and enters the game's boot code; it draws nothing itself.
- * NOT compiled yet (no PSP toolchain in the authoring sandbox) - see WORKLOG.md. */
+ */
 #include <pspkernel.h>
 #include <pspdisplay.h>
 #include <pspdebug.h>

@@ -235,7 +235,7 @@ static uint32_t g_why_snap[PW_COUNT];
 static void report_detail(unsigned fdiv)
 {
     char b[600]; int n = 0;
-    /* guest: hottest sites (guest address = where the native code was heading when it trapped / called a hook; tools/perfsyms.py names the function) */
+    /* guest: hottest sites (guest address = where the native code was heading when it trapped / called a hook; tools/delog.py perf names the function) */
     if (g_tframes) {
         qsort(g_hot, HOT_N, sizeof(Hot), hot_cmp);
         n = snprintf(b, sizeof b, "[PERF-GUEST] ms/frame by next trap/call site (timed %u frames):", (unsigned)g_tframes);

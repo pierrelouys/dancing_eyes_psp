@@ -1,4 +1,4 @@
-/* kernel_traps.c - the privileged R3000 instructions of the game code that have no meaning on the PSP (docs/LOADER.md).
+/* kernel_traps.c - the privileged R3000 instructions of the game code that have no meaning on the PSP.
  * There are no interrupts or exceptions on the PSP side (vblank and the GPU are driven by the engine), so the critical-section
  * syscalls (a flag that holds off the vblank interrupt, see devices.c) and the COP0 status accesses become plain register moves.  Each patch is a single in-place word, checked against the
  * word the ROM must hold there.  All four sites are at image offset >= 0x8000, i.e. patched before the crt0 copies the image.

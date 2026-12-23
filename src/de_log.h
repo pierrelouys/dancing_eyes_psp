@@ -1,4 +1,4 @@
-/* de_log.h - logging and flight recorder (docs/TRACE.md).
+/* de_log.h - logging and flight recorder.
  *  de_log()    one line, always written: file (flushed per line), PSPLINK console, on-screen tail (used by the fatal screen).
  *  de_trace()  hot-path event: ALWAYS goes into the flight recorder ring (last DE_RING_EVENTS events, dumped on a crash / stall / fatal stop),
  *              and is also written live while its category still has budget, then sampled (1 in 256) so a loop never floods the file.

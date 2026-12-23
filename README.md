@@ -1,154 +1,265 @@
 # Dancing Eyes PSP
 
-Native PSP engine for Namco's Dancing Eyes (System 11). The only target is the **Japan** version.
+Namco's arcade puzzle game *Dancing Eyes* (System 11, 1996), running on a PSP.
 
-## ROM sets tried
+This is not an emulator in the usual sense. The game's original MIPS R3000 code is loaded from your ROM set, relocated, patched in memory
+and executed directly by the PSP's CPU. The arcade hardware around that code (GPU, GTE, BIOS, sound board, protection chip) is replaced by C code
+written for the PSP. No ROM data is in the program; you supply the ROM set. Only the **Japan** version is supported.
 
-| Set | Source | Zip as tried | Result |
-|---|---|---|---|
-| `danceyes` (Japan) | MAME 0.289 | 14 chips, stored uncompressed | used for development |
-| `danceyesj` - DANCING EYES [JAPAN] (CLONE) | MAME 0.139u1 | 17 members, deflate-compressed | ran (renamed to danceyes.zip) with frequent audio stutter; the loader change for it is not yet retested |
+## Status
 
-Chips the game needs, identical in both sets:
-
-| Chip | Size (bytes) | CRC-32 |
-|---|---|---|
-| dc1rom0l.ic5 | 2097152 | 8b5b4b13 |
-| dc1rom0u.ic6 | 2097152 | 93ca9bd0 |
-| dc1rom1l.ic3 | 2097152 | 380e0282 |
-| dc1rom1u.ic8 | 2097152 | 47d966a7 |
-| dc1rom2l.ic4 | 2097152 | 8f130220 |
-| dc1rom2u.ic7 | 2097152 | 24514dc6 |
-| dc1rom3l.ic1 | 2097152 | a76bcd4c |
-| dc1rom3u.ic9 | 2097152 | 1405d123 |
-| dc1sprog.6d | 262144 | 96cd7788 |
-| dc1wave.8k | 4194304 | 8ba0f6a7 |
-| dc1vera.2f | 1048576 | 25a2f06f |
-| dc1vera.2j | 1048576 | 28e4cb3d |
-| dc1vera.2k | 1048576 | bdd9484e |
-| dc1vera.2l | 1048576 | b164ad67 |
-
-The 0.139u1 zip also holds `c76.bin` (399faac7), `dc3verc.2j` (02fc2415) and `dc3verc.2l` (a7a00bc6); the game does not use them.
-
-US / World program ROMs (`dc3*`) are not supported: the program patches are made from the Japan program.
-
-## Installing
-
-Copy `EBOOT.PBP` and your ROM zip(s) into one folder. Zip names do not matter; merged, split and non-merged sets work, as long as the
-chips above are present. Compressed chips are unpacked to `romcache/` on the first start (needs up to 24 MB free). Zips with
-stored (uncompressed) members are read in place and need no cache.
-
-## High scores
-The ranking table is saved to `hiscore.dat` next to the game, about a second after it changes and on HOME exit. Delete the file to get
-the default table back.
-
-## Sound
-All sound runs on the Media Engine: sequencer, software mixer (32 voices) and audio output. One MIST task loops on the ME
-(`src/me_audio_task.c`), its state, the sound program and a wave cache in eDRAM (512 KB, or 384 / 256 if that is not free), and it writes the
-audio hardware itself. The main CPU only reads a wave from the ROM when the engine asks for it (a new wave starts slightly late).
-If the ME cannot be started (PPSSPP, or a failed load) the same engine (`src/snd_engine.c`) runs on the main CPU and plays through sceAudio.
-The log prints an `ALL AUDIO ON THE MEDIA ENGINE` banner, then a status line about every 10 s.
-
-## Controls
-
-| PSP | Game |
-|---|---|
-| d-pad / analog stick | lever |
-| Cross, Circle, Square, Triangle | action button |
-| Square / Cross (girl viewing) | zoom in / out, within the game's limits; holds when neither is pressed |
-| Start | start; pause menu while a game is being played |
-| Select | insert coin |
-
-The pause menu (`src/pause.c`) offers Resume, Filter (bilinear, the default, or nearest; not saved between runs), History (scrolling text from `src/history.txt`, drawn with intraFont, CC BY-SA 3.0) and Exit game (back to the title screen; HOME leaves to the XMB). It opens only during a player's game, from stage load to stage clear;
-on the title, attract, continue, between-stage picture, name entry and ending screens Start goes to the game.
-
-## Logging build flags
-
-Under PSPLINK logging is off by default and the build is profiled with psp-gprof (`PROF_PSPLINK=0` turns that off): press L+R to start a
-capture and L+R again to write it; `run.sh` puts `gprof_<time>.txt` in the host0 folder.
-
-Logging covers `de_log.txt` (crash reports included), the profiler, the memory sampler and the stall monitor. `1` = on, `0` = off; default on, except in `run.sh`.
-Only the flag decides: the code never checks how or where it is running.
-
-| Command | Flag |
-|---|---|
-| `./build.sh` | `LOG_NORMAL` |
-| `tools/psplink/run.sh` | `LOG_PSPLINK` |
-| `make` in `src/` | `LOG` |
-
-```
-LOG_NORMAL=0 ./build.sh
-LOG_PSPLINK=1 tools/psplink/run.sh
-make -C src -j$(nproc) LOG=0
-```
-The profiler writes a report once a second, which causes a visible stutter while logging is on.
+Runs on PSP hardware. No run is recorded for the sound limiter or the latest memory changes. PPSSPP is not verified.
 
 ## Performance
 
-Source: hardware run of 2026-12-22 (`de_log_004544.txt`, logging on, about 8.5 minutes, 468 one-second gameplay samples).
-Figures are from timed frames. Logging and preemption inflate them, so compare like with like.
+Most recent non-exit capture (`PROF_EXITS=0`), `gprof_045107`, 2026-12-23:
 
-### Frame rate
-Median 26 fps with logging on.
+- 27.8 ms of sampled code per frame, excluding the bogus `serve_wave` entry
+- 1924 frames
+- no usable frame rate, and no per-routine breakdown recorded
 
-| fps | samples |
-|---|---|
-| 29 or more | 12 |
-| 25 to 29 | 347 |
-| 20 to 25 | 64 |
-| under 20 | 45 |
+It predates the Media Engine graphics queue.
 
-### Where the time goes (average timed frame 45.0 ms)
+## Requirements
 
-| Area | ms/frame |
-|---|---|
-| Game code + native routines | 27.3 |
-| Graphics submission (CPU side) | 9.6 |
-| Hardware register traps | 2.5 |
-| Graphics command building | 2.5 |
-| Profiler probes | 1.5 |
-| GE sync, vsync wait | 0.9 |
-| Logging | 0.3 |
-| IRQ, BIOS, present | 0.3 |
+- A PSP with custom firmware (the game loads a small kernel module) and a writable game folder. No extra memory is needed: it uses the standard 24 MB user partition, so a PSP-1000 is not excluded by design.
+- The Japan ROM set (MAME `danceyes`, or `danceyesj` in older sets).
 
-The game thread was also preempted about 14.7 ms per frame. That time overlaps the rows above; its cause is not yet known.
+## ROMs
 
-### Native routines (part of the 27.3 ms; 17.4 ms in total)
-
-| Routine (`gte_...`) | ms/frame | calls/frame | us/call |
+| Chip | Size (bytes) | CRC-32 | Used for |
 |---|---|---|---|
-| build_primitives_sorted | 8.5 | 28 | 307 |
-| transform_vertex_triples | 2.4 | 33 | 71 |
-| compose_matrix | 2.0 | 185 | 11 |
-| box_outside_screen | 1.5 | 50 | 30 |
-| project_fade_by_table | 1.2 | 7 | 158 |
-| build_primitives_fixed_slot | 0.6 | 5 | 133 |
-| light_colors | 0.4 | 6 | 72 |
+| dc1vera.2l, dc1vera.2j | 1048576 each | b164ad67, 28e4cb3d | program (the code that runs) |
+| dc1vera.2k, dc1vera.2f | 1048576 each | bdd9484e, 25a2f06f | image bank (fonts, logos, captions) |
+| dc1rom0l.ic5, dc1rom0u.ic6 | 2097152 each | 8b5b4b13, 93ca9bd0 | stage data |
+| dc1rom1l.ic3, dc1rom1u.ic8 | 2097152 each | 380e0282, 47d966a7 | stage data |
+| dc1rom2l.ic4, dc1rom2u.ic7 | 2097152 each | 8f130220, 24514dc6 | stage data |
+| dc1rom3l.ic1, dc1rom3u.ic9 | 2097152 each | a76bcd4c, 1405d123 | stage data |
+| dc1sprog.6d | 262144 | 96cd7788 | sound scripts |
+| dc1wave.8k | 4194304 | 8ba0f6a7 | sound samples |
 
-### Game tasks (by handler address)
+- All 14 chips are needed. Zip names do not matter; merged, split and non-merged sets work.
+- A chip with the right name and size but a different CRC is accepted and logged as untested.
+- `c76.bin` (the sound CPU's BIOS) is **not** needed. The US and World program ROMs (`dc3*`) are not supported.
+- A MAME 0.139u1 `danceyesj` set ran with frequent audio stutter; the loader change for it has not been retested.
 
-| Task | ms/frame | Note |
+## Install
+
+1. Create `ms0:/PSP/GAME/DancingEyes/`.
+2. Copy `EBOOT.PBP` into it.
+3. Copy your ROM zip or zips into the same folder.
+4. Start it from the XMB (Game, Memory Stick).
+
+If a chip is missing, the game says which one on screen. On the first start, compressed chips are unpacked into `romcache/` (keep about 24 MB free).
+Zips with stored (uncompressed) members are read in place.
+
+The game writes these next to itself: `dekernel.prx` (the kernel module), `hiscore.dat` (delete it to reset the ranking), `romcache/`, and `de_log.txt` if logging is on.
+
+## Controls
+
+| PSP | In the game |
+|---|---|
+| D-pad or analog stick | move (8-way) |
+| Cross, Circle, Square, Triangle | the action button (all four are the same) |
+| Select | insert a coin |
+| Start | start; during play, the pause menu |
+| Square / Cross in the after-stage viewing scene | zoom in / out |
+| HOME | quit to the XMB |
+
+Player 1 only.
+
+**Pause menu** (only while you are playing a stage): Resume, Filter (bilinear or nearest; not saved), History (a text page), Exit game (back to the title screen).
+Up and Down move, Cross selects, Circle or Start goes back.
+
+## How to play
+
+Press **Select** for a coin, then **Start**, and pick a stage. You control a monkey that walks along the edges of the panels covering a 3D model.
+
+1. **Hold the button and move** to draw a line.
+2. Releasing the button before the line closes anything erases it.
+3. **Draw around one or more panels, then release**: the enclosed panels disappear.
+4. Enemies standing on a disappearing panel are destroyed.
+5. **Remove all the panels** to clear the stage, within the time limit.
+
+| Item | Effect |
+|---|---|
+| Monkey | extra life |
+| A (Attack) | you grow, move faster and crush enemies by walking over them |
+| D (Destroy) | removes many panels at once |
+| E (Extend) | more time |
+| P (Paralyze) | enemies touching your line are stunned |
+| R (Reverse) | swaps cleared and uncleared panels |
+| S (Speed up) | you move faster |
+| T (Time stop) | enemies freeze for a while |
+| W (Wide attack) | also clears panels next to the ones you clear |
+| X / Y attack | clears extra panels sideways / up and down |
+
+## How it was ported
+
+The arcade board is close to a PlayStation: an R3000A CPU with the GTE geometry coprocessor and a PlayStation GPU, plus a separate sound CPU.
+The PSP's CPU runs the same basic MIPS integer instructions, so the game code does not need to be interpreted or recompiled. What it does need:
+
+1. **Read** the program from `dc1vera.2l/2j` (ROM offset 0x20000 onward, linked at `0x80008000`).
+2. **Relocate** it to wherever the PSP gave it memory (16,907 words).
+3. **Patch** the places that would touch hardware or system software.
+4. **Jump** to the original startup code and let the game run.
+
+All patching happens in RAM at load time. **Your ROM files are never modified.** Each patch site is checked first (the exact word, or at least the opcode), and the game
+refuses to start if a required one does not match.
+
+Guest RAM (4 MB) lives inside the game thread's stack, because the game keeps its own stacks in that RAM and the PSP hangs on a system call made with the stack pointer elsewhere.
+
+### What is native, emulated or interpreted
+
+| Part | How it runs |
+|---|---|
+| Game logic (MIPS R3000 code) | **native**, on the PSP CPU. There is no CPU interpreter and no dynamic recompiler |
+| GTE (geometry coprocessor) | game routines that use it are **rewritten** in C/VFPU; plain register moves become VFPU instructions; anything left traps into a C model |
+| GPU | library calls are **replaced**; the drawing packets the game builds are **decoded** at run time and turned into GE draws |
+| BIOS calls | **reimplemented** in C (printf, string functions, memset, rand, and a few that do nothing here). An unknown one stops with an error |
+| Key chip C431, bank switching, shared RAM, interrupt registers | **emulated**: accesses are trapped and served by small C models |
+| Vblank interrupt | the game's own dispatcher runs natively, triggered from the PSP's vblank counter |
+| Data ROM decompressor | **replaced** by C that reads straight from the zip |
+| Sound CPU (C76, a Mitsubishi M37702) | **not emulated**. Its BIOS driver was rewritten in C |
+| Sound scripts (`dc1sprog.6d`) | **interpreted**: they are bytecode, run by the rewritten driver (`c76_track.c`) |
+| Sound chip (C352) | replaced by a 32-voice software mixer |
+
+### PSP hardware used
+
+| Hardware | Use |
+|---|---|
+| Main CPU (Allegrex) | game code, traps, BIOS, turning GPU packets into work |
+| **VFPU** | holds the GTE registers; does the matrix and vector maths, split into two halves so results are bit-exact |
+| **GE** | draws everything. Palettised 4/8-bit textures are sampled as they are, with their CLUTs; the four PlayStation blend modes map to GE blending; a 16-bit depth buffer stands in for the PlayStation's draw order; texture pages are assembled with GE block copies. Vertices are projected before they reach the GE, which only maps them to the screen |
+| **Media Engine** (second CPU) | runs the sound driver and mixer and writes the audio hardware itself; between samples it also transforms models and builds vertices |
+| Media Engine eDRAM | sound engine, scripts and wave cache (512 KB, or 384 / 256) |
+| VRAM | two 32-bit frame buffers, depth buffer, frozen frame and font for the pause menu |
+| Scratchpad | stands in for the arcade CPU's scratchpad and a few registers |
+| RTC, system font | the History page |
+
+The port does not change the CPU clock; it runs at whatever your firmware sets. Fitting a 640x240 picture to the 480x272 screen stretches the arcade's 4:3 image to widescreen.
+
+### PSP and PPSSPP
+
+| | PSP | PPSSPP |
 |---|---|---|
-| 0x800163bc | 21.5 | unnamed; inferred to be model drawing |
-| 0x800568a8 | 7.1 | unnamed |
-| 0x8001c204 | 7.0 | unnamed |
-| 0x80019d38 | 2.6 | unnamed |
+| Sound | Media Engine | main CPU, through `sceAudio` |
+| Graphics queue | Media Engine | main CPU |
+| History page font | the console's own | a fallback if `flash0:` has no fonts |
+| Speed and timing | the only meaningful measurement | says nothing about real performance |
 
-### Slow frames
-Samples under 22 fps against samples at 29 fps or more: game code 33 vs 17 ms, graphics submission 12 vs 9 ms,
-preempted 25 vs 15 ms, about 2000 vs 1300 triangles.
+The port detects PPSSPP and does not try to start the Media Engine there.
 
-Eight frames took 0.6 to 1.25 s (report frames not counted). The first frame after each profiler report has a median
-of 114 ms against 34 ms for other frames: that stutter exists only with logging on.
+## What is patched
 
-Memory: available memory settles around 2.7 to 2.8 MB.
+Addresses are guest addresses, matching `disasm/jp/game_80008000.asm`. In the program image (the interleaved `dc1vera.2l/2j`), ROM offset = address - 0x80008000 + 0x20000.
 
-### To do, in order
-1. `build_primitives_sorted`: move more transform, clip and culling work to the GE and VFPU.
-2. Texture batching: nearly every draw binds a new texture. Find why graphics submission is 9.6 ms
-   (it was 4.6 in an earlier run with different scenes).
-3. `transform_vertex_triples`, `compose_matrix` (185 calls/frame: call overhead matters), `box_outside_screen`.
-4. Find what preempts the game thread.
-5. Time the loads behind the 0.6 to 1.25 s frames.
-6. Name the hot tasks.
-7. Measure again with logging off (`LOG_NORMAL=0` / `LOG_PSPLINK=0`), using an external frame count.
+### Relocation
+
+| Kind | Count |
+|---|---|
+| RAM address high halves (`lui`) | 8717 |
+| Jumps and calls | 6303 |
+| Data pointers and jump tables | 1574 |
+| Device addresses (`lui`) | 248 |
+| Scratchpad references | 28 |
+| ROM-window references (`lui`) | 22 |
+| BIOS call stubs | 15 |
+
+The table is `src/image_relocs.c` (addresses and kinds only), generated by `tools/mkreloc.py`.
+
+### Device and GTE sites
+
+- 295 load/store sites reach board devices: 175 bank switching, 67 shared RAM, 27 pointer-held registers, 24 key chip, 2 ROM window (`src/image_hwsites.c`).
+- 714 coprocessor instructions are listed in `src/image_gtesites.c`. Those inside routines rewritten below never execute.
+
+### System calls and timing
+
+| Address | Original | Now |
+|---|---|---|
+| `80075014`, `80075020` | read / write CPU status register | returns 0 / nothing |
+| `8007dbb0`, `8007dbe0` | enter / leave critical section (syscall) | a flag holding off vblank |
+| `8007cdf4` | VSync wait loop | native wait |
+| `8007da8c`, `8007db28` | read / reset root counter | PSP system time |
+| `80010174`, `800101c0` | frame-pacing busy loops | sleep until the target time |
+| `8001961c` | data decompressor | C version reading from the zip |
+
+### Graphics library
+
+- Public calls: `80077f18` LoadImage, `80077f74` StoreImage, `80077e8c` ClearImage, `80077fd0` MoveImage, `800781f4` DrawOTag, `800782d8` PutDrawEnv's send.
+- Driver routines: `80078fa8` GetGPUstat, `80078fc0` ClearOTag core, `80079790` GP1 write, `800797c4` GP0 word array, `80079810` start ordering table, `80079854` GetGPUinfo, `80079884` queue (no data), `800798a8` queue, `80079b0c` queue executor, `80079dac` reset, `80079f64` DrawSync, `800794f0` StoreImage body, `800792a0` LoadImage body.
+- Packet linking (records draw order): `800674d4`, `8006752c`, `800675ac`, `8007b090`, `8007b0cc`, `80070a3c`, `80070dc0`.
+
+### Changes in behaviour
+
+These are the only patches that change what you see the game do.
+
+| Address | Change |
+|---|---|
+| `800698a8` | the Japan-only warning screen at boot is skipped |
+| `8001c204` | the game task reports itself, so Start can open the pause menu |
+| `8005d4d0` | lets "Exit game" return to the title |
+| found by code pattern | the viewing-scene zoom uses Square and Cross |
+
+The port also writes game memory: controls and coins go into the shared-RAM mailbox, the saved ranking is copied over the table at `802b5350`, and "Exit game" resets a few game variables.
+
+### Game routines rewritten natively (GTE users)
+
+Each entry point jumps to C in `src/gte_native.c`.
+
+| | |
+|---|---|
+| `80073af8` SetRotMatrix | `80073b28` SetLightMatrix |
+| `80073b58` SetColorMatrix | `80073b88` SetTransMatrix |
+| `80074e00` SetBackColor | `8007315c` MulRotMatrix |
+| `80072ef0` CompMatrix | `80067800` TransformVertexTriples |
+| `80067874` ProjectFadeByTable | `80067a98` LightColors |
+| `80067ae0` LightColorsDepthFaded | `80067c1c` LightColorsKeyed |
+| `80067ca4` LightColorTriples | `80067d14` LightColorsTinted |
+| `800675c0` BoxOutsideScreen | `80067e2c` BuildModelPrimitivesSorted |
+| `800688b4` BuildModelPrimitivesFixedSlot | `800679c4` TransformPackedVertices |
+| `80074cf4` CrossProduct | `800748ac` ProjectThreeVertices |
+| `80074880` ProjectVertex | `80073650` RotateVector |
+| `80074900` RotateTranslateVector | `800749c4` DepthCueColor |
+| `800749e0` DepthCueColorTriple | `80074d4c` CountLeadingSigns |
+| `80074e20` SetFarColor | `80074eb4` SetGeometryOffset |
+| `80074ecc` SetGeometryScreen | `8006791c` ProjectFadeRamp |
+| `80067274` QuadFacingDepthKeys | `800755a0` SquareRootSeed |
+| `80073240` MultiplyMatrixInPlace | `800736fc` RotateLongVector |
+| `80076754` ProjectTriangleVisible2Hi3Lo3Hi | `80076870` ProjectTriangleVisible4Hi5Lo5Hi |
+| `80076974` ProjectTriangleVisible2Hi3Hi4Hi | `80076a94` ProjectTriangleVisible4Hi5Hi6Hi |
+| `80076bb4` BuildLitFlatTrianglePacket | `80077080` BuildDepthCuedFlatTrianglePacket |
+| `80076cb0` BuildLitFlatTexturedTrianglePacket | `80077174` BuildDepthCuedFlatTexturedTrianglePacket |
+| `80076dd0` BuildLitGouraudTrianglePacket | `80077294` BuildDepthCuedGouraudTrianglePacket |
+| `80076f1c` BuildLitGouraudTexturedTrianglePacket | `800773d4` BuildDepthCuedGouraudTexturedTrianglePacket |
+| `80073ba8` PushGeometryMatrix | `80073c48` PopGeometryMatrix |
+| `80073d78` GetColorMatrixAndFarColor | `80075010` InitGeometryEngine |
+| `80075488` SquareRoot | `80074c9c` OuterProduct12 |
+| `80074b54` LightColorOfNormal | `80074b74` LightColorsOfNormals |
+
+## Building
+
+Needs PSPDEV with the `miniz`, `libintrafont` and `libmecore` packages (`build.sh` installs missing ones), plus `python3` and `xxd`.
+
+```sh
+./build.sh            # EBOOT.PBP and your ROM in danceyes_YYYYMMDD/  (logging on)
+./build.sh release    # clean build for sharing: no logging, no profiling
+tools/psplink/run.sh  # build, load over PSPLINK, follow the log
+tools/host/check.sh   # checks that run on a PC, no PSP toolchain
+```
+
+Logging is controlled by `LOG_NORMAL`, `LOG_PSPLINK` or `make LOG=0` (1 = on). It costs speed, and the once-a-second profiler report causes a visible stutter.
+Under PSPLINK the build is also profiled with gprof (`PROF_PSPLINK=0` turns that off; L+R starts and stops a capture).
+
+## Repository
+
+| Path | Contents |
+|---|---|
+| `src/` | the PSP program |
+| `rom/`, `disasm/` | ROM dumps and disassembly |
+| `catalog/` | tables the generators read |
+| `tools/` | generators, ROM and log tools, PSPLINK scripts, host checks |
+| `third_party/me-mist` | Media Engine helper (MIT) |
+
+
+*Dancing Eyes* is © 1996 Namco. intraFont is licensed CC BY-SA 3.0.

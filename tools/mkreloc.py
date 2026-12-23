@@ -24,15 +24,15 @@ IMG_BASE = 0x80008000
 SCRATCH_HOST = 0x00010000
 KINDS = ['LUI_RAM', 'LUI_ALIAS', 'LUI_SCRATCH', 'JUMP_RAM', 'JUMP_ALIAS', 'WORD_RAM', 'WORD_ALIAS', 'LUI_DEV', 'BIOS_STUB', 'WORD_SCRATCH']
 K = {n: i for i, n in enumerate(KINDS)}
-# boot tables the Sony crt0 in the image walks (docs/LOADER.md): clear {dst,count} at +0x7f0, copy {src,dst,count} at +0x800
+# boot tables the Sony crt0 in the image walks: clear {dst,count} at +0x7f0, copy {src,dst,count} at +0x800
 BOOT_WORDS = [(0x7f0, 'WORD_RAM'), (0x800, 'WORD_ALIAS'), (0x804, 'WORD_RAM')]
 
 
 def load_image():
-    import s12rom
+    import extract
     z = zipfile.ZipFile(ROOT + '/rom/danceyes.zip')
     rd = lambda n: z.read(n)
-    return s12rom.interleave(rd('dc1vera.2l'), rd('dc1vera.2j'))[0x20000:]
+    return extract.interleave(rd('dc1vera.2l'), rd('dc1vera.2j'))[0x20000:]
 
 
 def read_table():

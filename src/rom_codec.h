@@ -1,5 +1,5 @@
 /* rom_codec.h - pure-C decoders for the Dancing Eyes ROM formats. No platform or zip dependencies, so the
- * same code is exercised on the host by tools/host/romtest (byte-compared against the Python tools). */
+ * same code is exercised on the host by tools/host/progread_test. */
 #ifndef ROM_CODEC_H
 #define ROM_CODEC_H
 #include <stddef.h>
@@ -8,7 +8,7 @@ uint32_t rc_u32(const uint8_t *p);                 /* little-endian reads, align
 uint16_t rc_u16(const uint8_t *p);
 /* Merge two ROM chip dumps (even bytes, odd bytes) into one image of 2*n bytes (malloc'd, NULL on OOM). */
 uint8_t *rc_interleave(const uint8_t *even, const uint8_t *odd, size_t n);
-/* Game resource decompressor (game code 0x8001961c, see tools/lz.py). 0 = ok; *out is malloc'd. */
+/* Game resource decompressor (game code 0x8001961c, see unpack() in tools/extract.py). 0 = ok; *out is malloc'd. */
 int rc_lz_unpack(const uint8_t *src, size_t n, uint8_t **out, size_t *outlen);
 /* PlayStation TIM image. Pointers refer into the caller's buffer. */
 typedef struct {

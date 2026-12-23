@@ -1,6 +1,6 @@
 /* c76_track.c - mailbox scan, track scheduler and script interpreter (behaviour of BIOS d62b..e2ae, rewritten in C).
  * State stays at the original addresses (tracks 0x4500+0x50*slot, channels 0x5000+0x100*slot, instruments 0x9000+16*n)
- * because the scripts address it directly. Opcode numbers and operand formats: docs/C76_SCRIPT_VM.md. */
+ * because the scripts address it directly. */
 #include <string.h>
 #include "c76.h"
 #ifdef C76_TRACE

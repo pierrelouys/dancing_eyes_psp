@@ -1,4 +1,4 @@
-/* loader.c - load-time half of the native-execution design (docs/LOADER.md).
+/* loader.c - load-time half of the native-execution design.
  *
  * The game image is the program ROM from 0x20000 (guest 0x80008000).  Its first 0x8000 bytes are the Sony crt0, linked for
  * the ROM window and run in place; the crt0 clears RAM from 0x80010000 and copies ROM 0x28000.. to 0x80010000, then calls

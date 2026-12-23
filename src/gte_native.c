@@ -169,7 +169,7 @@ static inline __attribute__((always_inline)) void load_vertex(const uint32_t *p)
 static inline __attribute__((always_inline)) uint32_t sext16(uint32_t v) { return (uint32_t)(int32_t)(int16_t)v; }
 
 /* TransformVertexTriples, ProjectFade*, BoxOutsideScreen and CompMatrix do not publish the GTE data registers or FLAG the originals left behind.
- * Every live guest routine that uses the GTE is native (tools/gtecov.py summary: TO CONVERT 0), and each native reader of those registers runs
+ * Every live guest routine that uses the GTE is native, and each native reader of those registers runs
  * its own command or loads them first; the packet builders read SXY straight after a ProjectTriangleVisible call (all 8 call sites).
  * Control registers, which persist as settings, are still written.  A new reader of leftover state must restore the publishing. */
 

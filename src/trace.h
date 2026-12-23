@@ -1,4 +1,4 @@
-/* trace.h - address-space knowledge + crash/fatal reporting (docs/TRACE.md).
+/* trace.h - address-space knowledge + crash/fatal reporting.
  * The loader registers every host window that stands for a guest region; from then on any host address printed in the log can be shown
  * as "region+offset = guest address", and an address that LOOKS like an unrelocated guest address is called out as such. */
 #ifndef TRACE_H

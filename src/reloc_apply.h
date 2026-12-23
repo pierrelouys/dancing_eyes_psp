@@ -1,6 +1,6 @@
 /* reloc_apply.h - load-time relocation of the original game image (pure C, no platform deps; checked on the host by
  * tools/host/reloc_test.sh against tools/mkreloc.py).  The image is ROM 0x20000.. = guest 0x80008000..; the table
- * image_relocs[] (generated, addresses + kinds only) says which words move.  Rules: see tools/mkreloc.py / docs/LOADER.md. */
+ * image_relocs[] (generated, addresses + kinds only) says which words move.  Rules: see tools/mkreloc.py. */
 #ifndef RELOC_APPLY_H
 #define RELOC_APPLY_H
 #include <stddef.h>

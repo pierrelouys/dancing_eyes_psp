@@ -4,6 +4,8 @@
 #include <string.h>
 #include "rom.h"
 void de_log(const char *f, ...) { (void)f; }
+void memory_meter_probe_lock(void) {}
+void memory_meter_probe_unlock(void) {}
 int main(int argc, char **argv)
 {
     if (argc < 2 || rom_open(argv[1])) return 2;

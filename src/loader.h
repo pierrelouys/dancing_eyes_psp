@@ -1,4 +1,4 @@
-/* loader.h - brings the original R3000 game image into PSP memory so it can run natively (docs/LOADER.md). */
+/* loader.h - brings the original R3000 game image into PSP memory so it can run natively. */
 #ifndef LOADER_H
 #define LOADER_H
 #include <stdint.h>
