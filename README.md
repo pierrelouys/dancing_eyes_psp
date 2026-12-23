@@ -94,6 +94,26 @@ Press **Select** for a coin, then **Start**, and pick a stage. You control a mon
 | W (Wide attack) | also clears panels next to the ones you clear |
 | X / Y attack | clears extra panels sideways / up and down |
 
+### Stages
+
+| 1st | 2nd | 3rd |
+|---|---|---|
+| Sailor Blouse | Military Uniform | Stewardess |
+| Heavy Metal | Kitten | Mushroom |
+| Mermaid | Bunny Girl | Cow |
+| Race Queen | Elevator Girl | Muscle Hero |
+| Sleeping Beauty | Shower Room | Twins |
+| Cheer Leader | Shrine Maiden | Pirates Daughter |
+| S.F. Woman | Captive Princess | Dog |
+| Tennis Player | Kendo | Arabian Dancer |
+| Nurse | Kimono Girl | Football Hero |
+| Myhouse Dominant | Waitress | Truck |
+| Police Woman | Snail | Queen Bee |
+| Angel | Woman Diver | Racing Car |
+| Snowman | Space Adventure | E.T. Friend |
+
+Space Fighter and Face are not part of these sets.
+
 ## How it was ported
 
 The arcade board is close to a PlayStation: an R3000A CPU with the GTE geometry coprocessor and a PlayStation GPU, plus a separate sound CPU.
