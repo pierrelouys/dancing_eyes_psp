@@ -27,7 +27,8 @@ PSP_MAIN_THREAD_ATTR(PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU);
 PSP_MAIN_THREAD_STACK_SIZE_KB(64);
 #define GAME_STACK_BYTES (GUEST_RAM_SIZE + 0x40000u)     /* guest RAM + 64 KiB alignment + host frames */
 /* The C heap must NOT swallow all user memory: the loader allocates guest RAM and the guest windows from the user partition afterwards. */
-PSP_HEAP_SIZE_KB(4608);     /* GE vertex pool/batch + miniz.  Image texels are partition blocks (gpu_partition_alloc): a bigger heap would move the guest block up and the virtual data-ROM window would run into guest RAM */
+PSP_HEAP_SIZE_KB(2048);     /* largest user: the main-CPU sound fallback (about 600 KB).  The heap, like the program, sits below the guest block: growing either moves that
+                             * block up and the virtual data-ROM window behind it runs into guest RAM (loader.c).  Large or one-off buffers: partition blocks. */
 
 static int exit_cb(int a, int b, void *c) { (void)a; (void)b; (void)c; de_log("[exit] HOME: saving"); hiscore_flush(); de_log("[exit] stopping sound"); sound_shutdown(); de_log("[exit] sceKernelExitGame"); sceKernelExitGame(); return 0; }
 static int power_cb(int a, int flags, void *c)

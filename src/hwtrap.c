@@ -232,8 +232,14 @@ int hwtrap_install(uint8_t *image, size_t len, uint32_t win_base, uint32_t ram_b
     uint32_t *pool = memalign(16, n * POOL_WORDS_PER_SITE * 4);
     HwSite   *recs = memalign(16, n * sizeof(HwSite));
     G.img = image; G.len = len; G.win = win_base; G.ram = ram_base;
-    G.orig = malloc(len); if (G.orig) memcpy(G.orig, image, len); G.mod = calloc(1, len / 32 + 8);
-    G.tgt = calloc(1, len / 32 + 8); G.sidx = calloc(len / 4 + 2, 2); G.pool = pool; G.pp = pool; G.recs = recs;
+    /* Planner scratch (about 3 MB) lives in a partition block that is given back below.  It must not come from the heap: the heap is one fixed
+     * block below the guest block for the whole session, so room for a one-off buffer there is lost for good. */
+    const size_t bits = len / 32 + 8, idx_bytes = (len / 4 + 2) * 2, orig_bytes = (len + 3u) & ~(size_t)3u;
+    const SceUID scratch = sceKernelAllocPartitionMemory(PSP_MEMORY_PARTITION_USER, "hwplan", PSP_SMEM_High, orig_bytes + idx_bytes + 2 * bits, NULL);
+    uint8_t *const sm = scratch >= 0 ? (uint8_t *)sceKernelGetBlockHeadAddr(scratch) : 0;
+    if (sm) { memcpy(sm, image, len); memset(sm + orig_bytes, 0, idx_bytes + 2 * bits); }
+    G.orig = sm; G.sidx = sm ? (uint16_t *)(sm + orig_bytes) : 0; G.mod = sm ? sm + orig_bytes + idx_bytes : 0; G.tgt = sm ? G.mod + bits : 0;
+    G.pool = pool; G.pp = pool; G.recs = recs;
     if (!pool || !recs || !G.tgt || !G.sidx || !G.orig || !G.mod) { de_log("[hwtrap] out of memory for %u sites", (unsigned)n); return -1; }
     de_log("[hwtrap] installing %u sites: stubs %08x (pool, %u words per site), records %08x, hw_trampoline %08x", (unsigned)n, (unsigned)(uintptr_t)pool, POOL_WORDS_PER_SITE, (unsigned)(uintptr_t)recs, (unsigned)(uintptr_t)hw_trampoline);
     memset(pool, 0, n * POOL_WORDS_PER_SITE * 4); memset(recs, 0, n * sizeof(HwSite));
@@ -308,7 +314,7 @@ int hwtrap_install(uint8_t *image, size_t len, uint32_t win_base, uint32_t ram_b
     trace_region_add("hw-stubs", (uint32_t)(uintptr_t)pool, n * POOL_WORDS_PER_SITE * 4, 0, 0);
     sceKernelDcacheWritebackAll(); sceKernelIcacheInvalidateAll();
     de_log("[hwtrap] done: %u plain units (%u runs of consecutive sites), %u units ending in a branch, %u delay-slot sites, %u patched at the word before; %u pool words used", n_plain, n_run, n_cti, n_delay, n_front, (unsigned)(G.pp - pool));
-    free(done); free(G.orig); free(G.mod); free(G.tgt); free(G.sidx);      /* the planner scratch is ~2 MiB: it starved the GPU texture cache (texture_init=-1) */
+    free(done); sceKernelFreePartitionMemory(scratch);
     G.orig = G.mod = G.tgt = 0; G.sidx = 0;
     return 0;
 }

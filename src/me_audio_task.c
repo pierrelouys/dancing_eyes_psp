@@ -1,6 +1,7 @@
 /* me_audio_task.c - runs ON THE MEDIA ENGINE: no syscalls, no logging.  Renders a short ring ahead and feeds the audio FIFO. */
 #include "me-mist-easy.h"
 #include "me_audio.h"
+#include "gme.h"
 
 #define REG(a) (*(volatile uint32_t *)(a))
 #define RING   512u                                    /* stereo samples, 11.6 ms */
@@ -18,9 +19,20 @@ static void feed(void)
     }
 }
 
+/* queue empty: do not read head / tail over the bus back to back while the main CPU is using it (about 0.3 us) */
+static inline void idle_pause(void) { for (int i = 0; i < 64; i++) __asm__ volatile("nop"); }
+
 static __attribute__((noinline)) void run(volatile SndMail *m)
 {
     meCoreDcacheWritebackInvalidateAll();
+#if ME_QUIET_EDRAM
+    /* this block works on the eDRAM (where the sound engine lives) in the background by default */
+    const uint32_t q00 = REG(0xBCC00000), q30 = REG(0xBCC00030), q40 = REG(0xBCC00040);
+    REG(0xBCC00000) = 0xffffffffu; REG(0xBCC00030) = 1; REG(0xBCC00040) = 1;
+    __asm__ volatile("sync");
+    m->quiet[0] = q00; m->quiet[1] = q30; m->quiet[2] = q40;
+    m->quiet[3] = REG(0xBCC00000); m->quiet[4] = REG(0xBCC00030); m->quiet[5] = REG(0xBCC00040);
+#endif
     Ring *r = &g_ring;
     r->rd = r->wr = 0;
     g_out.p = r;
@@ -47,9 +59,15 @@ static __attribute__((noinline)) void run(volatile SndMail *m)
             r->s[r->wr & (RING - 1u)] = m->paused ? 0 : snd_engine_frame();
             r->wr++;
             if (!(++n & 1023u)) m->beat = m->beat + 1;
-        }
+        } else if (!gme_run_one(feed)) idle_pause();   /* ring full: graphics work (the job calls feed() as it goes) */
     }
+    while (gme_run_one(feed)) {}
     meCoreDcacheWritebackInvalidateAll();
+#if ME_QUIET_EDRAM
+    REG(0xBCC00000) = q00; REG(0xBCC00030) = q30; REG(0xBCC00040) = q40;
+    __asm__ volatile("sync");
+#endif
+    GME_SH->me_exited = 1;
     m->stopped = 1;
 }
 

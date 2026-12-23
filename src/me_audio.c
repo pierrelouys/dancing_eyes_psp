@@ -3,6 +3,7 @@
 #include <pspiofilemgr.h>
 #include "me-mist-easy.h"
 #include "me_audio.h"
+#include "gme.h"
 #include "de_log.h"
 
 #define ME_EDRAM_SIZE 0x00200000u
@@ -68,21 +69,28 @@ int me_audio_start(const uint8_t *sprog, volatile uint16_t *shared, uint8_t *sta
     m->ed_base = base;
     m->cache_bytes = cache;
     kCall(audio_clocks_on, CACHED_KERNEL_MASK);
+    GME_SH->me_exited = 0;
     sceKernelDcacheWritebackInvalidateAll();
     meEasyMistTrigger(&g_trigger);                      /* does not wait: the task loops until m->stop */
     for (int ms = 0; ms < 2000 && m->state != SND_ALIVE; ms++) sceKernelDelayThread(1000);
     if (m->state != SND_ALIVE) { m->stop = 1; kCall(audio_clocks_off, CACHED_KERNEL_MASK); return -4; }
     g_running = 1;
+#if ME_QUIET_EDRAM
+    de_log("[me] eDRAM block 0xBCC00000 +00/30/40: %08x %08x %08x -> %08x %08x %08x", (unsigned)m->quiet[0], (unsigned)m->quiet[1],
+           (unsigned)m->quiet[2], (unsigned)m->quiet[3], (unsigned)m->quiet[4], (unsigned)m->quiet[5]);
+#endif
+    gme_set_me(1);
     return 0;
 }
 
 /* The ME must be out of the task before it is sent anything else (MIST README): `stopped` is set while the task is still returning,
- * meMistWait() waits for its finish mark.  A free that reaches a busy ME never returns, so it is skipped if the task did not stop,
- * and on exit (release = 0), where the reboot reclaims the eDRAM. */
+ * meMistWait() waits for its finish mark.  A free that reaches a busy ME never returns, so it is skipped if the task did not stop.
+ * On exit (release = 0) the ME is also reset, so the system does not inherit our patched syscall entry and heap block. */
 void me_audio_stop(int release)
 {
     if (!g_running) return;
     g_running = 0;
+    gme_set_me(0);                                  /* the game thread stops queueing; the task drains the queue before it leaves */
     ME_MAIL->stop = 1;
     for (int ms = 0; ms < 100 && !ME_MAIL->stopped; ms++) sceKernelDelayThread(1000);
     const int stopped = ME_MAIL->stopped != 0;
@@ -90,6 +98,7 @@ void me_audio_stop(int release)
     if (stopped) meMistWait();
     de_log("[me] stop: restoring the audio clocks");
     kCall(audio_clocks_off, CACHED_KERNEL_MASK);
-    if (release && stopped) { de_log("[me] stop: freeing eDRAM"); kMeFree(g_edram); }
+    if (stopped) { de_log("[me] stop: freeing eDRAM"); kMeFree(g_edram); }
+    if (!release) { de_log("[me] stop: resetting the ME"); de_log("[me] stop: reset returned %d", meMistInit()); }
     de_log("[me] stop: done");
 }

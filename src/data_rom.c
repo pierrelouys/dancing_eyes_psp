@@ -8,6 +8,7 @@
  */
 #include "perf.h"
 #include "data_rom.h"
+#include "gme.h"
 #include "rom.h"
 #include "de_log.h"
 #include "trace.h"
@@ -58,6 +59,7 @@ int data_rom_select(unsigned slot, uint32_t reg_value)
     /* Directories the game reads with plain loads: guest 0x1f000000 (slot 0 page 0, model/SC loaders) and 0x1f150000 (slot 1 page 5, motion loader). */
     if (slot > 1) return 0;                                   /* other slots are streamed on demand */
     const unsigned page = slot == 0 ? 0u : 5u;
+    gme_wait();                                               /* queued model jobs read guest memory */
     const int perf_prev = perf_enter(PB_ROM);
     const int rc = load_page(entry, page, g_window + (slot == 0 ? 0u : 0x150000u));
     perf_leave(perf_prev);
@@ -93,6 +95,7 @@ uint8_t *guest_lz_decompress(const uint8_t *src, uint8_t *dst)
     const int streamed = (uint32_t)(uintptr_t)src - w0 < DATA_ROM_SLOTS * DATA_ROM_SLOT_SIZE;
     if (streamed) g_src_off = (uint32_t)(uintptr_t)src - w0;
 #define NEXT() (streamed ? window_byte() : *src++)
+    gme_wait();                                               /* queued model jobs read guest memory */
     for (;;) {
         int ctrl = NEXT();
         if (ctrl == 0) return dst;

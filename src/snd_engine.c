@@ -6,6 +6,8 @@
 #define WAVE_ROM_SIZE 0x400000u
 #define ENTRIES       128
 #define NOISE_WAVE    (-1)
+#define SND_GAIN_Q12     (2u << 12)          /* output gain when nothing is being limited: +6 dB */
+#define SND_CEILING_Q12  (32767u << 12)
 
 enum { E_FREE, E_PENDING, E_READY };
 typedef struct { uint32_t at, len, off, size, used; uint8_t state; } Entry;
@@ -26,6 +28,7 @@ typedef struct {
     uint32_t cache_bytes, head, clock, tick_clock;
     int      loading;                       /* entry the request in flight fills, -1 = none */
     void   (*pump)(void);
+    uint32_t gain;                           /* limiter gain now, Q12 */
 } Engine;
 
 /* reached through a pointer with a cache line of its own, as c76_ptr: the ME writes it */
@@ -152,6 +155,7 @@ void snd_engine_init(void *mem, uint32_t cache_bytes, const uint8_t *sprog, vola
     E->cache_bytes = cache_bytes;
     E->loading = -1;
     E->pump = pump_fn;
+    E->gain = SND_GAIN_Q12;
     unsigned base = 0;
     for (int i = 0; i < 128; i++) { E->mulaw[i] = (int16_t)(base << 5); base += i < 16 ? 1 : i < 24 ? 2 : i < 48 ? 4 : i < 100 ? 8 : 16; }
     for (int i = 128; i < 256; i++) E->mulaw[i] = (int16_t)(~E->mulaw[i - 128] & 0xffe0);
@@ -193,7 +197,13 @@ uint32_t snd_engine_frame(void)
         left  += (s * x->left) >> 9;
         right += (s * x->right) >> 9;
     }
-    left  = left  > 32767 ? 32767 : left  < -32768 ? -32768 : left;
-    right = right > 32767 ? 32767 : right < -32768 ? -32768 : right;
+    /* Output level.  The voice mix is quiet for a handheld (measured over the game's own tracks: median RMS about -19 dBFS) and yet its
+     * peaks pass full scale (up to +8 dB), so it is amplified through a limiter rather than multiplied and clipped: one gain for both
+     * sides (the stereo image stays), pulled down at once when a sample would not fit, recovering over about 0.1 s. */
+    E->gain += (SND_GAIN_Q12 - E->gain + 4095u) >> 12;
+    const uint32_t al = (uint32_t)(left < 0 ? -left : left), ar = (uint32_t)(right < 0 ? -right : right), peak = al > ar ? al : ar;
+    if (peak * E->gain > SND_CEILING_Q12) E->gain = SND_CEILING_Q12 / peak;
+    left  = (left  * (int)E->gain) >> 12;
+    right = (right * (int)E->gain) >> 12;
     return (uint16_t)left | (uint32_t)(uint16_t)right << 16;
 }

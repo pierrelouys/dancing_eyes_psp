@@ -39,10 +39,6 @@ static inline uint32_t gpu_z_from_slot(uint32_t slot)
     if (slot > 4095u) slot = 4095u;
     return (uint16_t)(32767 - (int32_t)(slot * 16u));
 }
-extern uint32_t gpu_ge_z;                                    /* z of the packet being drawn */
-extern uint8_t gpu_slot_links[4096];                          /* links made into each table slot this frame */
-/* A polygon drawn at its slot's own depth without going through gpu_link: what is linked into the slot afterwards lies under it, as on the console. */
-static inline void gpu_slot_take(uint32_t slot) { if (slot < 4096u && !gpu_slot_links[slot]) gpu_slot_links[slot] = 1; }
 void gpu_link(const void *entry, const uint32_t *packet);
 void gpu_link_chain(const void *entry, const uint32_t *first, const uint32_t *last);
 void gpu_link_slot(const uint32_t *packet, int32_t slot);
@@ -54,12 +50,12 @@ extern int gpu_ge_linear;                                    /* 1 bilinear, 0 ne
 void gpu_ge_set_area(int x0, int y0, int x1, int y1);
 void gpu_ge_set_offset(int x, int y);
 void gpu_ge_set_display(int width, int height);
-GeVertex *gpu_ge_reserve(uint32_t key, int count);          /* room for count vertices in the batch of this state; 0 = pool full, drop */
+void gpu_ge_fence(void);                 /* wait for the queue and put what it produced into the display list */
 void gpu_ge_copy(const void *src, int sx, int src_stride, void *dst, int dx, int dst_stride, int w, int h);   /* GE block transfer, halfwords */
 void gpu_ge_sync(void);                                      /* wait until everything queued so far has been drawn */
 void gpu_ge_fill(int x, int y, int w, int h, uint32_t rgb);                                      /* GP0 02, ignores blending */
 void gpu_ge_present(void);                                                                       /* finish the frame's list, swap, restart */
-void gpu_ge_flush(void);                 /* send the batched primitives to the list now */
+void gpu_ge_flush(void);                 /* fence before texture memory changes */
 int  gpu_ge_inside_area(int x, int y, int w, int h);
 int  gpu_ge_touches_area(int x, int y, int w, int h);
 
@@ -79,14 +75,7 @@ uint32_t gpu_status(void);
 void     gpu_run_packet(const uint32_t *w, uint32_t n);        /* n words of drawing commands, executed in place */
 void     gpu_clear_rect(int x, int y, int w, int h, uint32_t rgb);   /* ClearImage / FILL: rgb = 0x00BBGGRR */
 void     gpu_copy_rect(int sx, int sy, int dx, int dy, int w, int h);   /* MoveImage */
-/* ---- model polygons: batched screen-space runs ---- */
-typedef struct { uint32_t key, count, pad[2]; } ModelRun;     /* run header in the model space: 16 bytes = 1 vertex */
-extern ModelRun *gpu_model_run;                                   /* open run, 0 = none */
-extern uint8_t  *gpu_model_at, *gpu_model_lim;                    /* next free byte / end of this frame index's model space */
-void     gpu_ge_model_object(uint32_t frame);                                     /* start of one object's polygons */
-GeVertex *gpu_ge_model_reserve(uint32_t key, int n);             /* n vertices to fill in the model space; 0 = full */
-void     gpu_ge_model_end(void);                                                  /* draw the open run */
-int      gpu_texture_window_active(void);
+void     gpu_mark_drawn(void);                                  /* a model job was queued: this frame has something to show */
 /* Vertex u,v are in 1/16 texel.  Bilinear reads half a texel around the sample point, so a primitive whose edges sit on texel boundaries
  * reads the neighbouring art or transparent black (dark seam lines): keep its u,v half a texel inside the texels it names.  Nearest: unchanged. */
 static inline int gpu_uv_clamp(int x, int lo, int hi) { return x < lo ? lo : x > hi ? hi : x; }
@@ -114,23 +103,4 @@ static inline __attribute__((always_inline)) void gpu_uv_fit(GeVertex *t, int co
         d->uv = (uint32_t)gpu_uv_clamp(u, ul, uh) | (uint32_t)gpu_uv_clamp(v, vl, vh) << 16;
     }
 }
-/* Claim the cache lines that start in [at, next) without reading them from RAM (CACHE 0x18, create dirty exclusive: a store miss would
- * first fill the line).  Everything in [at, lim) must be free: so the unwritten rest of the last line holds nothing live. */
-static inline void claim_lines(const uint8_t *at, const uint8_t *next, const uint8_t *lim)
-{
-    for (uintptr_t l = ((uintptr_t)at + 63u) & ~(uintptr_t)63u; l < (uintptr_t)next && l + 64u <= (uintptr_t)lim; l += 64u)
-        __asm__ volatile ("cache 0x18, 0(%0)" : : "r"(l) : "memory");
-}
-/* same as gpu_ge_model_reserve, with the common case (open run, same state, room left) inline */
-static inline __attribute__((always_inline)) GeVertex *gpu_model_take(uint32_t key, int n)
-{
-    ModelRun *const run = gpu_model_run;
-    uint8_t *const at = gpu_model_at, *const next = at + (uint32_t)n * sizeof(GeVertex);
-    if (!run || run->key != key || next > gpu_model_lim) return gpu_ge_model_reserve(key, n);
-    run->count += (uint32_t)n;
-    gpu_model_at = next;
-    claim_lines(at, next, gpu_model_lim);
-    return (GeVertex *)at;
-}
-
 #endif

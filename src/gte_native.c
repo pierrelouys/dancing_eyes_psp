@@ -7,6 +7,8 @@
  * @service gte */
 #include <stdint.h>
 #include "gpu.h"
+#include "gme.h"
+#include "de_log.h"
 #include "gte_matrix_vfpu_inl.h"
 #include "gte_regs_vfpu.h"
 
@@ -114,97 +116,37 @@ GameMatrix *gte_native_mul_rotation_by_current(const GameMatrix *src, GameMatrix
     return dst;
 }
 
-/* CompMatrix's four MVMVAs in one VFPU block: matrix rows and constants are loaded once.  Same arithmetic as gte_matrix_vector_inl
- * (k = floor(hi.v / 16) + floor((256 r + lo.v) / 4096)).  r[0..2] come back saturated to int16 (their flags are never read); r[3] comes back
- * unsaturated, so the caller can still derive MAC and FLAG for the last command. */
-static inline __attribute__((always_inline, no_instrument_function)) void rotate_four(const int32_t in[4][4], int32_t r[4][4])
+/* CompMatrix on the integer ALU: k = floor(row . v / 4096) from a 64-bit sum, the value the split VFPU kernel computes, without building the
+ * split matrix or passing anything through memory.  No other code relies on this call leaving the VFPU rotation slot loaded: every user of the
+ * slot syncs it from the control registers first. */
+static inline __attribute__((always_inline, no_instrument_function)) int32_t compose_row(int32_t a0, int32_t a1, int32_t a2, int32_t v0, int32_t v1, int32_t v2)
 {
-    const gte_split_matrix *s = &gte_slot_matrix[GTE_VM_ROTATION];
-    const int32_t *vin = &in[0][0]; int32_t *out = &r[0][0]; int left = 4;
-    __asm__ volatile (
-        ".set push\n"
-        ".set noreorder\n"
-        "lv.q    C400, 0(%3)\n"               /* hi rows */
-        "lv.q    C410, 16(%3)\n"
-        "lv.q    C420, 32(%3)\n"
-        "lv.q    C500, 48(%3)\n"              /* lo rows */
-        "lv.q    C510, 64(%3)\n"
-        "lv.q    C520, 80(%3)\n"
-        "vfim.s  S610, 0.0625\n"
-        "vfim.s  S611, 16.0\n"
-        "vfim.s  S612, 0.000244140625\n"
-        "vfim.s  S613, 256.0\n"
-        "viim.s  S620, 32767\n"
-        "viim.s  S621, 32767\n"
-        "viim.s  S622, 32767\n"
-        "viim.s  S630, -32768\n"
-        "viim.s  S631, -32768\n"
-        "viim.s  S632, -32768\n"
-        "1:\n"
-        "lv.q    C600, 0(%0)\n"
-        "vi2f.q  C600, C600, 0\n"
-        "vdot.t  S700, C400, C600\n"          /* H = hi . v */
-        "vdot.t  S701, C410, C600\n"
-        "vdot.t  S702, C420, C600\n"
-        "vdot.t  S710, C500, C600\n"          /* L = lo . v */
-        "vdot.t  S711, C510, C600\n"
-        "vdot.t  S712, C520, C600\n"
-        "vscl.t  C720, C700, S610\n"
-        "vf2id.t C720, C720, 0\n"
-        "vi2f.t  C720, C720, 0\n"             /* q = floor(H / 16) */
-        "vscl.t  C730, C720, S611\n"
-        "vsub.t  C730, C700, C730\n"          /* r = H - 16 q */
-        "vscl.t  C730, C730, S613\n"
-        "vadd.t  C730, C730, C710\n"
-        "vscl.t  C730, C730, S612\n"
-        "vf2id.t C730, C730, 0\n"
-        "vi2f.t  C730, C730, 0\n"
-        "vadd.t  C720, C720, C730\n"          /* k = floor(P / 4096) */
-        "addiu   %2, %2, -1\n"
-        "beqz    %2, 2f\n"
-        "nop\n"
-        "vmin.t  C720, C720, C620\n"
-        "vmax.t  C720, C720, C630\n"
-        "vf2iz.t C720, C720, 0\n"
-        "sv.q    C720, 0(%1)\n"
-        "addiu   %0, %0, 16\n"
-        "b       1b\n"
-        "addiu   %1, %1, 16\n"
-        "2:\n"
-        "vf2iz.t C720, C720, 0\n"             /* the last one stays unsaturated */
-        "sv.q    C720, 0(%1)\n"
-        ".set pop\n"
-        : "+r"(vin), "+r"(out), "+r"(left) : "r"(s) : "memory");
+    const int32_t k = (int32_t)(((int64_t)(a0 * v0) + (int64_t)(a1 * v1) + (int64_t)(a2 * v2)) >> 12);
+    return k > 0x7fff ? 0x7fff : k < -0x8000 ? -0x8000 : k;
 }
 
 /* @native gte:80072ef0   CompMatrix(a, b, out): out.rot = a.rot * b.rot, out.trans = a.rot * b.trans(low 16 bits of each) + a.trans.  RT = a.rot afterwards.  Returns out. */
 GameMatrix *gte_native_compose_matrix(const GameMatrix *a, const GameMatrix *b, GameMatrix *out)
 {
     const uint32_t *aw = (const uint32_t *)a;
-    const uint32_t r0 = aw[0], r1 = aw[1], r2 = aw[2], r3 = aw[3], r4 = aw[4];
+    gw(R_CRT0, aw[0]); gw(R_CRT1, aw[1]); gw(R_CRT2, aw[2]); gw(R_CRT3, aw[3]); gw(R_CRT4, aw[4]);
     const int32_t at0 = a->trans[0], at1 = a->trans[1], at2 = a->trans[2];
-    gw(R_CRT0, r0); gw(R_CRT1, r1); gw(R_CRT2, r2); gw(R_CRT3, r3); gw(R_CRT4, r4);
-    gte_matrix_sync_inl(GTE_VM_ROTATION, r0, r1, r2, r3, r4);
+    const int32_t t0 = (int16_t)b->trans[0], t1 = (int16_t)b->trans[1], t2 = (int16_t)b->trans[2];
+    const int32_t a00 = a->m[0][0], a01 = a->m[0][1], a02 = a->m[0][2];
+    const int32_t a10 = a->m[1][0], a11 = a->m[1][1], a12 = a->m[1][2];
+    const int32_t a20 = a->m[2][0], a21 = a->m[2][1], a22 = a->m[2][2];
 
-    /* the three columns of b.rot, then the translation: the 16-bit halves of b.trans through the same rotation */
-    const uint32_t bt0 = (uint32_t)b->trans[0], bt1 = (uint32_t)b->trans[1], bt2 = (uint32_t)b->trans[2];
-    int32_t in[4][4] __attribute__((aligned(16))), r[4][4] __attribute__((aligned(16)));
-    for (int c = 0; c < 3; c++) { column(&b->m[0][0], c, in[c]); in[c][3] = 0; }
-    in[3][0] = (int16_t)bt0; in[3][1] = (int16_t)bt1; in[3][2] = (int16_t)bt2; in[3][3] = 0;
-    rotate_four(in, r);
-
-    int32_t ir[3][3], mac[3], tir[3]; uint32_t fl = 0;
-    for (int c = 0; c < 3; c++) { ir[c][0] = r[c][0]; ir[c][1] = r[c][1]; ir[c][2] = r[c][2]; }
-    for (int i = 0; i < 3; i++) {                             /* a.trans is added to the saturated IR, without further saturation */
-        int32_t k = r[3][i];
-        mac[i] = k;
-        if (k > 0x7fff) { fl |= F_IR1 >> i; k = 0x7fff; } else if (k < -0x8000) { fl |= F_IR1 >> i; k = -0x8000; }
-        tir[i] = k;
+    int32_t ir[3][3];                                         /* ir[column][row], all inputs read before `out` is written */
+    for (int c = 0; c < 3; c++) {
+        const int32_t x = b->m[0][c], y = b->m[1][c], z = b->m[2][c];
+        ir[c][0] = compose_row(a00, a01, a02, x, y, z);
+        ir[c][1] = compose_row(a10, a11, a12, x, y, z);
+        ir[c][2] = compose_row(a20, a21, a22, x, y, z);
     }
+    const int32_t tx = compose_row(a00, a01, a02, t0, t1, t2), ty = compose_row(a10, a11, a12, t0, t1, t2), tz = compose_row(a20, a21, a22, t0, t1, t2);
 
     store_rotation(out, ir);
-    out->trans[0] = tir[0] + at0; out->trans[1] = tir[1] + at1; out->trans[2] = tir[2] + at2;
-    publish_last_vector((uint16_t)bt0 | (bt1 << 16), bt2, mac, tir, fl);
+    out->trans[0] = tx + at0; out->trans[1] = ty + at1; out->trans[2] = tz + at2;   /* added to the saturated value, without further saturation */
     return out;
 }
 
@@ -226,132 +168,108 @@ static inline __attribute__((always_inline)) void load_vertex_triple(const uint3
 static inline __attribute__((always_inline)) void load_vertex(const uint32_t *p) { gw(R_VXY0, p[0]); gw(R_VZ0, p[1]); }
 static inline __attribute__((always_inline)) uint32_t sext16(uint32_t v) { return (uint32_t)(int32_t)(int16_t)v; }
 
-/* @native gte:80067800   TransformVertexTriples(src, szOut, count): RTPT over `count` vertices in groups of three (6 words per group: xy,z x3).
- * Per vertex: SZ -> szOut word, SXY -> scratchpad word (from its base).  Batched on the VFPU (gte_vertex_pipeline_inl.h); the registers the original
- * leaves behind (next group in V0..V2, SXY/SZ FIFOs, MAC/IR/IR0/MAC0 of the last vertex, FLAG of the last group) are published once at the end. */
+/* TransformVertexTriples, ProjectFade*, BoxOutsideScreen and CompMatrix do not publish the GTE data registers or FLAG the originals left behind.
+ * Every live guest routine that uses the GTE is native (tools/gtecov.py summary: TO CONVERT 0), and each native reader of those registers runs
+ * its own command or loads them first; the packet builders read SXY straight after a ProjectTriangleVisible call (all 8 call sites).
+ * Control registers, which persist as settings, are still written.  A new reader of leftover state must restore the publishing. */
+
+/* ---- model drawing on the Media Engine --------------------------------------------------------------------------------------------- */
+/* The per-object draw function (0x80015d44) calls transform, then optionally one project-and-fade pass, then one polygon builder; only the
+ * builder reads what the first two produce.  So each call here just records its part of one job: matrices, a copy of the vertices and of
+ * the fade table, and the packet chain.  The builder call queues it.  Control registers, which persist as settings, are still set here. */
+#define OBJECT_WORST (sizeof(GmeObject) + GME_OBJ_VERTS * (8u + 8u + 2u) + 4u * 64u)
+static GmeObject *g_object;
+static const uint32_t *g_object_depth;
+
+static void matrix_snapshot(GmeMatrix *m)
+{
+    m->rot[0] = gr(R_CRT0); m->rot[1] = gr(R_CRT1); m->rot[2] = gr(R_CRT2); m->rot[3] = gr(R_CRT3); m->rot[4] = gr(R_CRT4);
+    m->tr[0] = (int32_t)gr(R_CTRX); m->tr[1] = (int32_t)gr(R_CTRY); m->tr[2] = (int32_t)gr(R_CTRZ);
+    m->ofx = (int32_t)gr(R_COFX); m->ofy = (int32_t)gr(R_COFY); m->h = gr(R_CH) & 0xffffu;
+}
+/* ---- handing a job's data to the Media Engine ---------------------------------------------------------------------------------------
+ * Inline cache instructions instead of the sceKernelDcache* system calls. */
+#define HANDOFF static inline __attribute__((always_inline, no_instrument_function))
+HANDOFF void line_write_back(uint32_t a) { __asm__ volatile ("cache 0x1a, 0(%0)\n cache 0x1a, 0(%0)" :: "r" (a) : "memory"); }
+HANDOFF void line_claim(const void *p) { __asm__ volatile ("cache 0x18, 0(%0)" :: "r" (p) : "memory"); }
+HANDOFF void write_back_span(uintptr_t from, uintptr_t to)
+{
+    for (uint32_t a = (uint32_t)from & ~63u; a < (uint32_t)to; a += 64u) line_write_back(a);
+}
+/* Copy into job-arena memory and leave it in RAM.  `d` is 64-byte aligned and the arena rounds every block up to whole lines, so each line
+ * belongs to this copy: it is created in the cache (no RAM read), filled and written back.  What lies past `n` in the last line is unused. */
+HANDOFF void snapshot_words(uint32_t *d, const uint32_t *s, uint32_t n)
+{
+    for (; n >= 16u; n -= 16u, d += 16, s += 16) {
+        line_claim(d);
+        for (int i = 0; i < 16; i += 4) {
+            const uint32_t w0 = s[i], w1 = s[i + 1], w2 = s[i + 2], w3 = s[i + 3];
+            d[i] = w0; d[i + 1] = w1; d[i + 2] = w2; d[i + 3] = w3;
+        }
+        line_write_back((uint32_t)(uintptr_t)d);
+    }
+    if (n) {
+        line_claim(d);
+        for (uint32_t i = 0; i < n; i++) d[i] = s[i];
+        line_write_back((uint32_t)(uintptr_t)d);
+    }
+}
+
+/* @native gte:80067800   TransformVertexTriples(src, szOut, count): `count` vertices rounded up to groups of three */
 void gte_native_transform_vertex_triples(const uint32_t *src, uint32_t *sz_out, int32_t count)
 {
     if (count <= 0) return;
-    uint32_t *sxy_out = (uint32_t *)PSP_SCRATCHPAD;
-    const int32_t total = ((count + 2) / 3) * 3;
-    const uint32_t old_sz3 = gr(R_SZ3);
-    const int32_t fast = total - 3;
-    if (fast) { float_setup_load(); for (int32_t v = 0; v < fast; v++) float_transform(src + 2 * v, sxy_out + v, sz_out + v); }
-    projection_setup setup; projection_setup_load(&setup);
-    projected_vertex pv; uint32_t group_flags = 0;
-    const uint32_t *next = src + 2 * fast;
-    vertex_products_start(next[0], next[1]); next += 2;
-    for (int32_t v = fast; v < total; v++) {
-        int32_t k[3];
-        vertex_products_finish(k);
-        if (v + 1 < total) { vertex_products_start(next[0], next[1]); next += 2; }
-        if (v >= total - 3) { project_vertex(k, &setup, 1, &pv); group_flags |= pv.fl; }
-        else project_vertex(k, &setup, 0, &pv);
-        sz_out[v] = pv.z; sxy_out[v] = pv.sxy;
-    }
-    gw(R_VXY0, next[0]); gw(R_VZ0, next[1]); gw(R_VXY1, next[2]); gw(R_VZ1, next[3]); gw(R_VXY2, next[4]); gw(R_VZ2, next[5]);
-    gw(R_SXY0, sxy_out[total - 3]); gw(R_SXY1, sxy_out[total - 2]); gw(R_SXY2, sxy_out[total - 1]);
-    gw(R_SZ0, total >= 4 ? sz_out[total - 4] : old_sz3); gw(R_SZ1, sz_out[total - 3]); gw(R_SZ2, sz_out[total - 2]); gw(R_SZ3, sz_out[total - 1]);
-    int32_t mac0; const int32_t ir0 = depth_cue(pv.n, &setup, &mac0, &group_flags);
-    gw(R_MAC0, (uint32_t)mac0); gw(R_IR0, (uint32_t)ir0);
-    gw(R_MAC1, (uint32_t)pv.mac[0]); gw(R_MAC2, (uint32_t)pv.mac[1]); gw(R_MAC3, (uint32_t)pv.mac[2]);
-    gw(R_IR1, (uint32_t)pv.ir[0]); gw(R_IR2, (uint32_t)pv.ir[1]); gw(R_IR3, (uint32_t)pv.ir[2]);
-    if (group_flags & 0x7f87e000u) group_flags |= 0x80000000u;
-    gw(R_CFLAG, group_flags);
+    uint32_t total = (((uint32_t)count + 2u) / 3u) * 3u;
+    if (total > GME_OBJ_VERTS) total = GME_OBJ_VERTS;
+    gme_arena_reserve(OBJECT_WORST);                         /* so nothing recycles the arena before the builder queues the job */
+    GmeObject *const o = gme_arena(sizeof *o);
+    uint32_t *const va = gme_arena(total * 8u);
+    matrix_snapshot(&o->a);
+    snapshot_words(va, src, total * 2u);
+    o->va = va; o->nv = total; o->nfade = 0; o->fade = GME_FADE_NONE;
+    g_object = o; g_object_depth = sz_out;
 }
 
-/* Shared body of the two project-and-fade loops: per vertex RTPS, then the INTPL step pulls the scratchpad colour (halfword pair, left there by
- * TransformVertexTriples) and the halfword at out[] towards (screen xy, depth) by IR0; the results go back as halfwords.  `use_table`: IR0 = table[i] << 4; otherwise IR0 starts at `ir0` and rises by 2 per vertex.
- * Per channel: t = sat16(FC - IR), out = sat16(IR + floor(t * IR0 / 4096)) - the exact INTPL arithmetic.  FIFO/RGB/FLAG state is tracked for the tail only. */
-static inline __attribute__((always_inline)) void project_and_fade(const uint32_t *src, int16_t *out, int32_t count, const int16_t *ir0_table, int32_t ir0, const int use_table)
+static void fade_pass(const uint32_t *src, const int16_t *out, int32_t count, const int16_t *table, int32_t ir0, uint32_t mode)
 {
+    GmeObject *const o = g_object;
     if (count <= 0) return;
-    int16_t *sp_col = (int16_t *)PSP_SCRATCHPAD;
-    const uint32_t rgbc_code = gr(R_RGBC) & 0xff000000u;
-    uint32_t sxy_ring[3] = { gr(R_SXY0), gr(R_SXY1), gr(R_SXY2) };
-    uint32_t sz_ring[4] = { gr(R_SZ0), gr(R_SZ1), gr(R_SZ2), gr(R_SZ3) };
-    uint32_t rgb_ring[3] = { gr(R_RGB0), gr(R_RGB1), gr(R_RGB2) };
-    const int32_t fast = count > 4 ? count - 4 : 0;
-    if (fast) {
-        float_setup_load();
-        for (int32_t v = 0; v < fast; v++, src += 2, sp_col += 2, out += 2, ir0 += 2)
-            float_project_fade(src, sp_col, out, (int16_t)(use_table ? (int32_t)(*ir0_table++ << 4) : ir0));
+    if (!o || (const uint32_t *)out != g_object_depth) { static int told; if (!told++) de_log("[gme] fade pass without its transform: skipped"); return; }
+    uint32_t n = (uint32_t)count;
+    if (n > GME_OBJ_VERTS) n = GME_OBJ_VERTS;
+    matrix_snapshot(&o->b);
+    uint32_t *const vb = gme_arena(n * 8u);
+    snapshot_words(vb, src, n * 2u);
+    o->vb = vb;
+    if (mode == GME_FADE_TABLE) {
+        int16_t *const t = gme_arena(n * 2u);
+        for (uint32_t i = 0; i < n; i++) t[i] = table[i];
+        write_back_span((uintptr_t)t, (uintptr_t)(t + n));
+        o->table = t;
     }
-    projection_setup setup; projection_setup_load(&setup);
-    projected_vertex pv;
-    int32_t last_mac[3] = {0, 0, 0}, last_out[3] = {0, 0, 0}, last_fc[3] = {0, 0, 0}, last_ir0 = 0;
-    uint32_t last_flags = 0;
-    const uint32_t *next = src;
-    vertex_products_start(next[0], next[1]); next += 2;
-    for (int32_t rem = count - fast; rem > 0; rem--) {
-        int32_t k[3];
-        vertex_products_finish(k);
-        if (rem > 1) { vertex_products_start(next[0], next[1]); next += 2; }
-        project_vertex(k, &setup, 0, &pv);
-        const int32_t i0 = (int16_t)(use_table ? (int32_t)(*ir0_table++ << 4) : ir0);
-        ir0 += 2;
-        const int32_t fc[3] = { sp_col[0], sp_col[1], out[0] };
-        const int32_t in[3] = { (int16_t)pv.sxy, (int16_t)(pv.sxy >> 16), (int16_t)pv.z };
-        int32_t t[3], m[3], o[3];
-        for (int c = 0; c < 3; c++) {
-            t[c] = gv_clamp(fc[c] - in[c], -0x8000, 0x7fff);
-            m[c] = ((t[c] * i0) >> 12) + in[c];
-            o[c] = gv_clamp(m[c], -0x8000, 0x7fff);
-        }
-        sp_col[0] = (int16_t)o[0]; sp_col[1] = (int16_t)o[1]; out[0] = (int16_t)o[2];
-        sp_col += 2; out += 2;
-        if (rem <= 4) {
-            sz_ring[0] = sz_ring[1]; sz_ring[1] = sz_ring[2]; sz_ring[2] = sz_ring[3]; sz_ring[3] = pv.z;
-            sxy_ring[0] = sxy_ring[1]; sxy_ring[1] = sxy_ring[2]; sxy_ring[2] = pv.sxy;
-            if (rem <= 3) {
-                const int32_t r = gv_clamp(m[0] >> 4, 0, 255), g = gv_clamp(m[1] >> 4, 0, 255), b = gv_clamp(m[2] >> 4, 0, 255);
-                rgb_ring[0] = rgb_ring[1]; rgb_ring[1] = rgb_ring[2];
-                rgb_ring[2] = (uint32_t)r | ((uint32_t)g << 8) | ((uint32_t)b << 16) | rgbc_code;
-                if (rem == 1) {
-                    uint32_t fl = 0;
-                    for (int c = 0; c < 3; c++) {
-                        if (t[c] != fc[c] - in[c]) fl |= GV_F_IR1 >> c;
-                        if (o[c] != m[c]) fl |= GV_F_IR1 >> c;
-                    }
-                    if (r != (m[0] >> 4)) fl |= 1u << 21;
-                    if (g != (m[1] >> 4)) fl |= 1u << 20;
-                    if (b != (m[2] >> 4)) fl |= 1u << 19;
-                    last_flags = fl;
-                    for (int c = 0; c < 3; c++) { last_mac[c] = m[c]; last_out[c] = o[c]; last_fc[c] = fc[c]; }
-                    last_ir0 = i0;
-                }
-            }
-        }
-    }
-    /* registers the original leaves behind */
-    gw(R_VXY0, next[0]); gw(R_VZ0, next[1]);
-    gw(R_SXY0, sxy_ring[0]); gw(R_SXY1, sxy_ring[1]); gw(R_SXY2, sxy_ring[2]);
-    gw(R_SZ0, sz_ring[0]); gw(R_SZ1, sz_ring[1]); gw(R_SZ2, sz_ring[2]); gw(R_SZ3, sz_ring[3]);
-    gw(R_RGB0, rgb_ring[0]); gw(R_RGB1, rgb_ring[1]); gw(R_RGB2, rgb_ring[2]);
-    int32_t mac0; uint32_t unused_flags = 0; depth_cue(pv.n, &setup, &mac0, &unused_flags);
-    gw(R_MAC0, (uint32_t)mac0); gw(R_IR0, (uint32_t)last_ir0);
-    gw(R_MAC1, (uint32_t)last_mac[0]); gw(R_MAC2, (uint32_t)last_mac[1]); gw(R_MAC3, (uint32_t)last_mac[2]);
-    gw(R_IR1, (uint32_t)last_out[0]); gw(R_IR2, (uint32_t)last_out[1]); gw(R_IR3, (uint32_t)last_out[2]);
-    gw(R_CRFC, (uint32_t)last_fc[0]); gw(R_CGFC, (uint32_t)last_fc[1]); gw(R_CBFC, (uint32_t)last_fc[2]);
-    if (last_flags & 0x7f87e000u) last_flags |= 0x80000000u;
-    gw(R_CFLAG, last_flags);
+    o->nfade = n; o->fade = mode; o->ramp_ir0 = ir0;
+    /* the original leaves FC = the last vertex's first-pass result */
+    uint32_t sxy, z;
+    gme_project(&o->a, o->va + 2u * (n - 1u < o->nv ? n - 1u : o->nv - 1u), &sxy, &z);
+    gw(R_CRFC, (uint32_t)(int32_t)(int16_t)sxy); gw(R_CGFC, (uint32_t)((int32_t)sxy >> 16)); gw(R_CBFC, (uint32_t)(int32_t)(int16_t)z);
 }
 
 /* @native gte:80067874   ProjectFadeByTable(src, out, count, fadeTable): per vertex IR0 = fadeTable[i] << 4 */
 void gte_native_project_fade_by_table(const uint32_t *src, int16_t *out, int32_t count, const int16_t *fade_table)
 {
-    project_and_fade(src, out, count, fade_table, 0, 1);
+    fade_pass(src, out, count, fade_table, 0, GME_FADE_TABLE);
 }
 
 /* @native gte:8006791c   ProjectFadeRamp(src, out, count, start): per vertex IR0 = (4096 - start) + 2 * i */
 void gte_native_project_fade_ramp(const uint32_t *src, int16_t *out, int32_t count, int32_t start)
 {
-    project_and_fade(src, out, count, 0, 4096 - start, 0);
+    fade_pass(src, out, count, 0, 4096 - start, GME_FADE_RAMP);
 }
 
 /* ---- vertex lighting loops (destination colour buffer = the pointer stored at guest 0x8021e890) ---------------------------------------- */
 #include "loader.h"
 #include "de_log.h"
+#include <pspkernel.h>
 
 #define CMD_NCCS 0x4b08041bu
 #define CMD_NCCT 0x4b18043fu
@@ -385,7 +303,7 @@ void gte_native_light_colors(const uint32_t *src, int32_t count)
         ring[0] = ring[1]; ring[1] = ring[2]; ring[2] = lit;
     }
     light_fast_setup();
-    for (int32_t i = 0; i < bulk; i++) dst[i] = light_fast(src + 3 * i, src[3 * i + 2]);
+    light_fast_run(src, dst, bulk);
     gw(R_VXY0, p[0]); gw(R_VZ0, p[1]); gw(R_RGBC, p[2]);
     gw(R_RGB0, ring[0]); gw(R_RGB1, ring[1]); gw(R_RGB2, ring[2]);
     light_publish_state(&st);
@@ -535,175 +453,75 @@ int gte_native_box_outside_screen(const uint32_t *v)
 {
     uint32_t sxy[9], zs[9];
     float_setup_load();
-    float_transform(v + 10, &sxy[5], &zs[5]);                       /* vertex 5: its depth is left in SZ0 */
-    projection_setup setup; projection_setup_load(&setup);
-    projected_vertex pv; uint32_t group_flags = 0;
-    vertex_products_start(v[12], v[13]);
-    for (int i = 6; i < 9; i++) {                                   /* vertex i+1 products run on the VFPU while vertex i finishes on the ALU */
-        int32_t k[3];
-        vertex_products_finish(k);
-        if (i < 8) vertex_products_start(v[2 * i + 2], v[2 * i + 3]);
-        project_vertex(k, &setup, 1, &pv); group_flags |= pv.fl;
-        sxy[i] = pv.sxy; zs[i] = pv.z;
-    }
-    /* registers the original leaves behind: the last group's V0..V2 are still loaded (vertices 6..8), FIFOs, last vertex' MAC/IR/IR0/MAC0, FLAG of group 3 */
-    gw(R_VXY0, v[12]); gw(R_VZ0, v[13]); gw(R_VXY1, v[14]); gw(R_VZ1, v[15]); gw(R_VXY2, v[16]); gw(R_VZ2, v[17]);
-    gw(R_SXY0, sxy[6]); gw(R_SXY1, sxy[7]); gw(R_SXY2, sxy[8]);
-    gw(R_SZ0, zs[5]); gw(R_SZ1, zs[6]); gw(R_SZ2, zs[7]); gw(R_SZ3, zs[8]);
-    int32_t mac0; const int32_t ir0 = depth_cue(pv.n, &setup, &mac0, &group_flags);
-    gw(R_MAC0, (uint32_t)mac0); gw(R_IR0, (uint32_t)ir0);
-    gw(R_MAC1, (uint32_t)pv.mac[0]); gw(R_MAC2, (uint32_t)pv.mac[1]); gw(R_MAC3, (uint32_t)pv.mac[2]);
-    gw(R_IR1, (uint32_t)pv.ir[0]); gw(R_IR2, (uint32_t)pv.ir[1]); gw(R_IR3, (uint32_t)pv.ir[2]);
-    if (group_flags & 0x7f87e000u) group_flags |= 0x80000000u;
-    gw(R_CFLAG, group_flags);
+    for (int i = 5; i < 9; i++) float_transform(v + 2 * i, &sxy[i], &zs[i]);
     /* Vertex 0 takes no part in the test.  Vertices 5..8 are done; 1..4 are only transformed while the box can still be outside. */
     int all_left = 1, all_right = 1, all_above = 1, all_below = 1;
 #define BOX_TEST(i) do { const int32_t x = (int16_t)sxy[i], y = (int32_t)sxy[i] >> 16; \
         all_left &= x < 0; all_right &= x >= 640; all_above &= y < 0; all_below &= y >= 240; } while (0)
     for (int i = 5; i < 9; i++) BOX_TEST(i);
     if (all_left | all_right | all_above | all_below) {
-        float_setup_load();                                           /* the tail's pipeline used the VFPU since */
         for (int i = 1; i < 5 && (all_left | all_right | all_above | all_below); i++) { float_transform(v + 2 * i, &sxy[i], &zs[i]); BOX_TEST(i); }
     }
 #undef BOX_TEST
     return all_left | all_right | all_above | all_below;
 }
 
-/* ---- polygon builders: link the projected primitives of a model into the ordering table --------------------------------------------- */
-/* Model record (a0): u8 count[8] at +44..+51 (F3, FT3, GT3-a, GT3-b triangles, then four quad kinds), then 40-byte primitive records from +124, each
- * holding four packed 8-bit vertex numbers in its word at +4.  The projected screen words of those vertices sit in the scratchpad (one word per vertex
- * number, written by TransformVertexTriples) and their depths in the word array `depth`.  A free packet is taken from the chain starting at `packet`
- * (word 0 = next free packet); its 52-byte body of this frame's buffer receives the screen words, and it is linked into the ordering table. */
-typedef struct { uint8_t count_at, corners, stride; } PrimitiveKind;
-static const PrimitiveKind primitive_kinds[8] = {
-    { 44, 3, 4 }, { 45, 3, 8 }, { 46, 3, 8 }, { 47, 3, 12 }, { 48, 4, 4 }, { 49, 4, 8 }, { 50, 4, 8 }, { 51, 4, 12 },
-};
-
 static inline __attribute__((always_inline)) int32_t nclip_area(const uint32_t a, const uint32_t b, const uint32_t c)   /* GTE NCLIP of (a, b, c) = SXY0, SXY1, SXY2; only the low 32 bits of the sum are kept, so 32-bit arithmetic is exact */
 {
     const int32_t x0 = (int16_t)a, y0 = (int32_t)a >> 16, x1 = (int16_t)b, y1 = (int32_t)b >> 16, x2 = (int16_t)c, y2 = (int32_t)c >> 16;
-    return (int32_t)((uint32_t)(x0 * y1) + (uint32_t)(x1 * y2) + (uint32_t)(x2 * y0) - (uint32_t)(x0 * y2) - (uint32_t)(x1 * y0) - (uint32_t)(x2 * y1));
+    /* (b - a) x (c - a): algebraically the same sum as NCLIP's six products, so identical modulo 2^32, with two multiplies */
+    return (int32_t)((uint32_t)(x1 - x0) * (uint32_t)(y2 - y0) - (uint32_t)(x2 - x0) * (uint32_t)(y1 - y0));
 }
 
-
-
-/* Diagnostic: every packet body the model builder links must already carry the length and command byte of its kind (F3 4/0x20, FT3 7/0x24, GT3 9/0x34,
- * quads F4 5/0x28, FT4 9/0x2c, GT4 12/0x38, GT4t 12/0x3c).  Logs the first 12 that do not, with the whole 52-byte body and the buffer (frame) it is in. */
-static void report_bad_packet_body(const int kind, const uint32_t index, const uint8_t *body, const uint32_t frame)
+/* ---- polygon builders: queue the object's job (gme_exec.c builds the polygons) ------------------------------------------------------ */
+/* a range the executor must invalidate, in whole lines (the writing back is done separately) */
+HANDOFF void job_range(uint32_t *out, uintptr_t from, uintptr_t to)
 {
-    static unsigned reports;
-    static const uint8_t want_len[8] = { 4, 7, 9, 9, 5, 9, 12, 12 }, want_code[8] = { 0x20, 0x24, 0x34, 0x34, 0x28, 0x2c, 0x38, 0x3c };
-    if (reports >= 12) return;
-    const uint32_t *w = (const uint32_t *)body;
-    if (body[-1] == want_len[kind] && (body[3] & 0xfcu) == (want_code[kind] & 0xfcu)) return;
-    reports++;
-    de_log("[gte] packet body kind %d #%u frame %u: len %u code %02x (want %u / %02x) at %08x: tag %08x | %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x",
-           kind, (unsigned)index, (unsigned)frame, body[-1], body[3], want_len[kind], want_code[kind], (unsigned)(uintptr_t)body, (unsigned)w[-1],
-           (unsigned)w[0], (unsigned)w[1], (unsigned)w[2], (unsigned)w[3], (unsigned)w[4], (unsigned)w[5], (unsigned)w[6], (unsigned)w[7], (unsigned)w[8], (unsigned)w[9], (unsigned)w[10], (unsigned)w[11]);
-}
-/* one opaque polygon as GE vertices; colour and u,v come from its packet body.  0 = not drawn this way (semi-transparent or texture window) */
-static inline __attribute__((always_inline)) uint32_t emit_model_polygon(const uint32_t *body, const uint32_t xy[4], const uint32_t z, const int corners, const uint32_t stride, const int window)
-{
-    const uint32_t cmd = body[0] >> 24;
-    if ((cmd & 2u) || window) return 0;
-    const uint32_t tex = (cmd >> 2) & 1u, gouraud = (cmd >> 4) & 1u, raw = cmd & 1u;
-    const uint32_t flat = 0xff000000u | ((tex && raw) ? 0x808080u : (body[0] & 0xffffffu));
-    uint32_t key = 0;
-    if (tex) {
-        const uint32_t tp = body[2 + stride] >> 16;
-        uint32_t mode = (tp >> 7) & 3u; if (mode == 3u) mode = 2u;
-        key = GE_TEXTURED | mode << GE_MODE_SHIFT | (tp & 15u) << GE_PX_SHIFT | (((tp >> 4) & 1u) | (((tp >> 11) & 1u) << 1)) << GE_PY_SHIFT;
-        if (mode != 2u) key |= (body[2] >> 16) << GE_CLUT_SHIFT;
-    }
-    GeVertex *const t = gpu_model_take(key, corners == 4 ? 6 : 3);
-    if (!t) return 0;
-    const uint32_t *p = body + 1;                                     /* [xy][uv] per vertex, colour before xy when gouraud */
-    for (int i = 0; i < corners; i++, p += stride) {
-        GeVertex *d = &t[i < 3 ? i : 5];
-        d->color = (gouraud && i && !(tex && raw)) ? 0xff000000u | (p[-1] & 0xffffffu) : flat;
-        d->uv = tex ? (p[1] & 0xffu) | ((p[1] & 0xff00u) << 8) : 0;
-        d->xy = xy[i];
-        d->z = z;
-    }
-    if (tex) gpu_uv_fit(t, corners);
-    if (corners == 4) { t[3] = t[1]; t[4] = t[2]; }
-    return 1;
+    const uint32_t at = (uint32_t)from & ~63u;
+    out[0] = at; out[1] = (((uint32_t)to + 63u) & ~63u) - at;
 }
 
-/* mode 0: depth-sorted (slot from the vertex depths + `slot_arg`, clamped to the table); mode 1: every primitive goes to the fixed slot slot_arg << 2 */
-static inline __attribute__((always_inline)) void build_model_primitives(const uint8_t *model, uint32_t *packet, const uint32_t *depth, uint32_t slot_arg, const int fixed_slot)
+static void build_model_primitives(const uint8_t *model, const uint32_t *packet, const uint32_t *depth, uint32_t slot_arg, uint32_t fixed_slot)
 {
-    const uint32_t *scratch = (const uint32_t *)PSP_SCRATCHPAD;
-    const uint32_t frame = *(const uint32_t *)(uintptr_t)loader_guest_to_host(0x802158d8u);
-    uint8_t *ot_base = (uint8_t *)(uintptr_t)loader_guest_to_host(0x802158e0u) + (frame << 14);
-    const uint32_t body = frame * 52u + 4u;
-    const uint32_t *record = (const uint32_t *)(model + 124);
-    if (fixed_slot) slot_arg <<= 2;
-    gpu_ge_model_object(frame);
-    const int window = gpu_texture_window_active();               /* set by GP0 E2 only: cannot change while one object is built */
-    int have_nclip = 0; uint32_t last_a = 0, last_b = 0, last_c = 0; int32_t last_area = 0;
-
-    for (int k = 0; k < 8; k++) {
-        const PrimitiveKind *kind = &primitive_kinds[k];
-        const int quad = kind->corners == 4;
-        for (uint32_t n = model[kind->count_at]; n != 0; n--, record += 10) {
-            const uint32_t w = record[1];
-            const uint32_t i0 = (w << 2) & 0x3fc, i1 = (w >> 6) & 0x3fc, i2 = (w >> 14) & 0x3fc, i3 = (w >> 22) & 0x3fc;
-            uint8_t *prim = (uint8_t *)packet + body;
-            uint32_t *next = (uint32_t *)(uintptr_t)packet[0];
-            const uint32_t s0 = scratch[i0 >> 2], s1 = scratch[i1 >> 2], s2 = scratch[i2 >> 2], s3 = quad ? scratch[i3 >> 2] : 0;
-            /* NCLIP(SXY0 = s2, SXY1 = s1, SXY2 = s0); for quads a second one with SXY1 = s3, SXY2 = s1 */
-            const int32_t area = nclip_area(s2, s1, s0);
-            have_nclip = 1; last_a = s2; last_b = s1; last_c = s0; last_area = area;
-            int x_inside = ((s0 & 0xffff) < 640) | ((s1 & 0xffff) < 640) | ((s2 & 0xffff) < 640);
-            int32_t area2 = 0;
-            if (quad) {
-                x_inside |= ((s3 & 0xffff) < 640);
-                area2 = nclip_area(s2, s3, s1);
-                last_a = s2; last_b = s3; last_c = s1; last_area = area2;
-            }
-            int visible;
-            if (!x_inside) visible = 0;
-            else if (!quad) visible = area > 0 && ((s0 < 0xf00000u) | (s1 < 0xf00000u) | (s2 < 0xf00000u));
-            else visible = ((s0 < 0xf00000u) | (s1 < 0xf00000u) | (s2 < 0xf00000u) | (s3 < 0xf00000u)) && (area > 0 || area2 > 0);
-            if (visible) {
-                uint32_t *v = (uint32_t *)(prim + 8);
-                const uint32_t st = kind->stride / 4;
-                v[0] = s0; v[st] = s1; v[2 * st] = s2; if (quad) v[3 * st] = s3;
-                uint32_t at;
-                int ok = 1;
-                if (!fixed_slot) {
-                    if (!quad) {
-                        at = ((depth[i0 >> 2] + depth[i1 >> 2] + 2u * depth[i2 >> 2]) >> 3) + slot_arg;
-                        if ((int32_t)at <= 0) ok = 0;
-                    } else {
-                        const uint32_t d = (depth[i1 >> 2] + depth[i2 >> 2]) >> 2;
-                        if ((int32_t)d <= 0) ok = 0;
-                        at = d + slot_arg;
-                    }
-                    if (ok) at = ((int32_t)(at - 16344u) <= 0) ? (at & 0x3ffcu) : 16344u;
-                } else {
-                    uint32_t d;
-                    if (quad) d = (depth[i0 >> 2] + depth[i3 >> 2]) >> 2;
-                    else if (k == 2) d = (depth[i0 >> 2] >> 3) + (depth[i1 >> 2] >> 3) + (depth[i2 >> 2] >> 2);
-                    else d = ((depth[i0 >> 2] >> 1) + (depth[i1 >> 2] >> 1) + depth[i2 >> 2]) >> 2;
-                    if ((int32_t)d <= 0) ok = 0;
-                    at = slot_arg;
-                }
-                if (ok) {
-                    const uint32_t xy[4] = { s0, s1, s2, s3 };
-                    const uint32_t z = gpu_z_from_slot(at >> 2);                /* one depth per polygon: the slot it would have been linked into */
-                    if (emit_model_polygon((const uint32_t *)(prim + 4), xy, z, kind->corners, st, window)) { gpu_slot_take(at >> 2); ok = 0; }
-                }
-                if (ok) gpu_link(ot_base + at, (const uint32_t *)prim);
-            }
-            packet = next;
-        }
+    GmeObject *const o = g_object;
+    if (!o || depth != g_object_depth) { static int told; if (!told++) de_log("[gme] polygon build without its transform: skipped"); return; }
+    g_object = 0;
+    o->model = model; o->packet = packet;
+    o->frame = *(const uint32_t *)(uintptr_t)loader_guest_to_host(0x802158d8u);
+    o->slot_arg = slot_arg; o->fixed_slot = fixed_slot;
+    o->abr = (gpu_status() >> 5) & 3u;
+    const uint32_t window = gpu_get_info(2);                 /* GP0 E2 fields: mask x, mask y, offset x, offset y */
+    uint32_t polys = 0;
+    for (int k = 44; k < 52; k++) polys += model[k];
+    if (!polys) return;
+    /* span of the chain nodes: next word at +0, this frame's 52-byte body at +4 + frame * 52 */
+    const uint32_t end = o->frame * 52u + 4u + 52u;
+    uintptr_t lo = UINTPTR_MAX, hi = 0;
+    const uint32_t body = o->frame * 52u + 4u;
+    uint32_t done_to = 0;                                    /* end of the last line written back: neighbours in the chain share lines */
+    for (const uint32_t *p = packet; polys; polys--, p = (const uint32_t *)(uintptr_t)p[0]) {
+        const uintptr_t a = (uintptr_t)p;
+        if (a < lo) lo = a;
+        if (a + end > hi) hi = a + end;
+        line_write_back((uint32_t)a & ~63u);                 /* the link word */
+        uint32_t line = (uint32_t)(a + body) & ~63u;         /* this frame's body */
+        if (line < done_to && line + 64u >= done_to) line = done_to;
+        for (; line < (uint32_t)(a + end); line += 64u) line_write_back(line);
+        done_to = line;
     }
-    gpu_ge_model_end();
-    if (have_nclip) {                                              /* leave the registers of the last NCLIP behind */
-        gw(R_SXY0, last_a); gw(R_SXY1, last_b); gw(R_SXY2, last_c); gw(R_MAC0, (uint32_t)last_area); gw(R_CFLAG, 0);
-    }
+    uint32_t records = 0;
+    for (int k = 44; k < 52; k++) records += model[k];
+    uint32_t range[6];
+    job_range(range + 0, (uintptr_t)o, (uintptr_t)o + gme_arena_since(o));
+    job_range(range + 2, (uintptr_t)model + 44u, (uintptr_t)model + 124u + records * 40u);
+    job_range(range + 4, lo, hi);
+    write_back_span((uintptr_t)o, (uintptr_t)(o + 1));       /* the snapshots are already in RAM */
+    write_back_span((uintptr_t)model + 44u, (uintptr_t)model + 124u + records * 40u);
+    gpu_mark_drawn();
+    GmeCmd *const c = gme_begin(GME_MODEL);
+    c->env = (gpu_ge_linear ? GME_ENV_LINEAR : 0u) | window << 1;
+    for (int k = 0; k < 6; k++) c->w[k] = range[k];
+    gme_submit();
 }
 
 /* @native gte:80067e2c   BuildModelPrimitivesSorted(model, packets, depth, slotBias): primitives linked by their average depth + slotBias */

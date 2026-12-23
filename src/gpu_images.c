@@ -38,7 +38,7 @@ uint32_t images_epoch(void) { return g_epoch; }
 void images_new_frame(void)
 {
     g_frame++;
-    for (int i = 0; i < BLK_MAX; i++) if (g_blk[i].state == 2 && g_blk[i].dead_frame < g_frame) { sceKernelFreePartitionMemory(g_blk[i].uid); g_blk[i].state = 0; }
+    for (int i = 0; i < BLK_MAX; i++) if (g_blk[i].state == 2 && g_blk[i].dead_frame + 1u < g_frame) { sceKernelFreePartitionMemory(g_blk[i].uid); g_blk[i].state = 0; }
 }
 static int blk_new(uint32_t bytes, uint16_t **ptr)
 {

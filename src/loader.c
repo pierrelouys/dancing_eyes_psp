@@ -124,7 +124,8 @@ int loader_load(void)
     if (hrc) return fail("hardware-access traps failed (%d)", hrc);
 
     { const uint32_t w0 = (uint32_t)(uintptr_t)g_map.datarom, w1 = w0 + DATAROM_BLOCK_SIZE, r0 = (uint32_t)(uintptr_t)g_map.ram;
-      if (w0 < r0 + GUEST_RAM_SIZE && r0 < w1) return fail("virtual data-ROM window %08x..%08x overlaps guest RAM %08x: source pointers would be ambiguous", (unsigned)w0, (unsigned)w1, (unsigned)r0); }
+      if (w0 < r0 + GUEST_RAM_SIZE && r0 < w1) return fail("virtual data-ROM window %08x..%08x overlaps guest RAM %08x by %u KiB: source pointers would be ambiguous", (unsigned)w0, (unsigned)w1, (unsigned)r0, (unsigned)(w1 - r0) / 1024u);
+      de_log("[loader] data-ROM window ends %u KiB below guest RAM", (unsigned)(r0 - w1) / 1024u); }
     data_rom_init(g_map.datarom);
     devices_init(b.dev);
     gpu_init();                                                              /* native renderer: image store + GE */

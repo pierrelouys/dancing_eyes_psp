@@ -20,6 +20,7 @@ typedef struct {
     uint32_t state, stopped, beat;
     uint32_t req_seq, req_at, req_len;
     uint32_t loads, evictions, rejected, late_frames;
+    uint32_t quiet[6];          /* 0xBCC00000 +00/30/40 before and after (me_audio_task.c) */
 } __attribute__((aligned(64))) SndMail;
 
 size_t   snd_engine_bytes(uint32_t cache_bytes);    /* size of the block for snd_engine_init (sprog not included) */

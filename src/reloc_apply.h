@@ -20,6 +20,10 @@
 #define GUEST_DATAROM_WINDOWS 0x80u
 #define GUEST_WATCHDOG_LUI    0x1fb0u    /* 0x1fb00000: board watchdog kick (write-only); a fifth 64 KiB window behind the four above */
 #define GUEST_FLASH_LUI       0x1fe0u    /* 0x1fe00000..0x1fffffff: flash ROM = dc1vera.2k/.2f interleaved, 2 MiB (font/UI TIM bank in the first 0x70000 bytes; model/motion tables and data up to 0x1ff0xxxx). Host window sits right after the data-ROM window */
+/* Inside the resident data-ROM block only the pages at 0 and 0x150000 are ever loaded (data_rom.c).  The port keeps its own data in the
+ * space between: nothing the guest reads or writes belongs there. */
+#define DATAROM_HOLE_OFFSET   0x10000u
+#define DATAROM_HOLE_BYTES    (0x150000u - DATAROM_HOLE_OFFSET)
 #define GUEST_FLASH_WINDOWS   0x20u      /* 32 pages of 64 KiB = 2 MiB */
 #define FLASH_BLOCK_SIZE      (GUEST_FLASH_WINDOWS * 0x10000u)
 #define DEV_BLOCK_SIZE        ((GUEST_DEV_WINDOWS + 1u) * 0x10000u)

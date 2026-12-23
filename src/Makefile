@@ -2,7 +2,7 @@
 TARGET = DancingEyes
 KDIR = kernel
 KBUILD = kernel_build
-OBJS = main.o rom.o rom_codec.o bios_calls.o kernel_traps.o bios_printf.o de_log.o reloc_apply.o image_relocs.o loader.o guest_call.o devices.o data_rom.o hwtrap.o image_hwsites.o gte.o gte_matrix_vfpu.o gte_fast.o gte_native.o image_gtesites.o gpu_images.o gpu_libgpu.o gpu_ge.o gpu_prim.o trace.o fault.o fault_entry.o monitor.o bios_names.o memory_meter.o perf.o hook_prof_table.o input.o hiscore.o pause.o history.o history_text.o sound.o snd_engine.o c76_track.o c76_voice.o kernel_bridge.o $(ME_OBJS) $(KBUILD)/dekernel_embedded.o $(KBUILD)/dekernel_imports.o $(PROF_OBJS)
+OBJS = main.o rom.o rom_codec.o bios_calls.o kernel_traps.o bios_printf.o de_log.o reloc_apply.o image_relocs.o loader.o guest_call.o devices.o data_rom.o hwtrap.o image_hwsites.o gte.o gte_matrix_vfpu.o gte_fast.o gte_native.o image_gtesites.o gpu_images.o gpu_libgpu.o gpu_ge.o gpu_prim.o gme.o gme_exec.o trace.o fault.o fault_entry.o monitor.o bios_names.o memory_meter.o perf.o hook_prof_table.o input.o hiscore.o pause.o history.o font_fallback.o font_stubs.o history_text.o sound.o snd_engine.o c76_track.o c76_voice.o kernel_bridge.o $(ME_OBJS) $(KBUILD)/dekernel_embedded.o $(KBUILD)/dekernel_imports.o $(PROF_OBJS)
 # logging (trace, profiler, memory sampler, stall monitor), 1 = on, 0 = off.  make LOG=0
 LOG ?= 1
 EXTRA_CLEAN = .logflags .profflags
@@ -44,6 +44,8 @@ endif
 # PRX output so PSPLINK can ldstart it (tools/psplink/run.sh). EBOOT.PBP is the standalone build.
 BUILD_PRX = 1
 PSP_FW_VERSION = 371
+# the standard 24 MiB user partition on every model, Slim included: PARAM.SFO MEMSIZE=0, no extended memory
+PSP_LARGE_MEMORY = 0
 EXTRA_TARGETS = EBOOT.PBP
 PSP_EBOOT_TITLE = Dancing Eyes PSP
 # XMB icon, 144x80 PNG
@@ -108,7 +110,7 @@ FORCE:
 
 # ---- Media Engine ----
 # code that runs on the ME: no -pg / function instrumentation (mcount would run there), no PIC
-me_audio.o me_audio_task.o snd_engine.o c76_track.o c76_voice.o $(MIST_DIR)/me-mist.o $(MIST_DIR)/me-mist-kcall.o $(MIST_DIR)/me-mist-utils.o: CFLAGS := $(filter-out -pg $(INSTR),$(CFLAGS)) -fno-pic -fno-tree-loop-distribute-patterns
+me_audio.o me_audio_task.o gme_exec.o snd_engine.o c76_track.o c76_voice.o $(MIST_DIR)/me-mist.o $(MIST_DIR)/me-mist-kcall.o $(MIST_DIR)/me-mist-utils.o: CFLAGS := $(filter-out -pg $(INSTR),$(CFLAGS)) -fno-pic -fno-tree-loop-distribute-patterns
 EXTRA_CLEAN += $(ME_OUT)
 $(ME_OUT):
 	mkdir -p $(ME_OUT)

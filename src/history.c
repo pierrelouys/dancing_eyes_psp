@@ -10,6 +10,7 @@
 #include <string.h>
 #include <intraFont.h>
 #include "history.h"
+#include "font_fallback.h"
 #include "gpu.h"
 #include "de_log.h"
 
@@ -42,6 +43,18 @@ static void add_line(const char *s)
     g_used += n;
 }
 
+/* font == NULL means the sceLibFont fallback is in use */
+static void text(intraFont *font, float x, float y, float size, uint32_t color, int align, const char *s)
+{
+    if (font) {
+        intraFontSetStyle(font, size, color, 0, 0.0f, align);
+        intraFontPrint(font, x, y, s);
+    } else {
+        if (align == INTRAFONT_ALIGN_CENTER) x -= font_fallback_width(s, size) / 2.0f;
+        font_fallback_print(x, y, size, color, s);
+    }
+}
+
 /* greedy word wrap to TEXT_W; breaks only at spaces, so UTF-8 sequences stay whole */
 static void wrap(intraFont *font, const char *s)
 {
@@ -49,7 +62,7 @@ static void wrap(intraFont *font, const char *s)
     while (*s) {
         const size_t word = strcspn(s, " ");
         snprintf(trial, sizeof trial, "%s%s%.*s", line, line[0] ? " " : "", (int)word, s);
-        if (line[0] && intraFontMeasureText(font, trial) > TEXT_W) {
+        if (line[0] && (font ? intraFontMeasureText(font, trial) : font_fallback_width(trial, TEXT_SIZE)) > TEXT_W) {
             add_line(line);
             snprintf(line, sizeof line, "%.*s", (int)word, s);
         } else {
@@ -108,18 +121,15 @@ static void draw(intraFont *font, int scroll)
     sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
     fill(0, 272, 0xe0000000u);
 
-    intraFontSetStyle(font, TEXT_SIZE, WHITE, 0, 0.0f, INTRAFONT_ALIGN_LEFT);
     for (int i = 0; i < g_lines; i++) {
         const int y = VIEW_TOP + 14 + i * LINE_H - scroll;      /* baseline */
-        if (y > VIEW_TOP && y < VIEW_BOTTOM + LINE_H && g_line[i][0]) intraFontPrint(font, TEXT_X, (float)y, g_line[i]);
+        if (y > VIEW_TOP && y < VIEW_BOTTOM + LINE_H && g_line[i][0]) text(font, TEXT_X, (float)y, TEXT_SIZE, WHITE, INTRAFONT_ALIGN_LEFT, g_line[i]);
     }
 
     fill(0, VIEW_TOP, 0xff000000u);     /* lines scroll under these two bars */
     fill(VIEW_BOTTOM, 272, 0xff000000u);
-    intraFontSetStyle(font, 0.9f, WHITE, 0, 0.0f, INTRAFONT_ALIGN_CENTER);
-    intraFontPrint(font, 240.0f, 21.0f, "HISTORY");
-    intraFontSetStyle(font, 0.6f, GREY, 0, 0.0f, INTRAFONT_ALIGN_CENTER);
-    intraFontPrint(font, 240.0f, 264.0f, "UP / DOWN: scroll        CIRCLE: back");
+    text(font, 240.0f, 21.0f, 0.9f, WHITE, INTRAFONT_ALIGN_CENTER, "HISTORY");
+    text(font, 240.0f, 264.0f, 0.6f, GREY, INTRAFONT_ALIGN_CENTER, "UP / DOWN: scroll        CIRCLE: back");
 
     /* state the game's renderer sets once and relies on (gpu_ge_init) */
     sceGuDisable(GU_DEPTH_TEST);
@@ -144,9 +154,13 @@ void history_run(void)
     const unsigned close = PSP_CTRL_CIRCLE | PSP_CTRL_CROSS | PSP_CTRL_START;
     intraFontInit();
     intraFont *font = intraFontLoad(FONT_PATH, INTRAFONT_STRING_UTF8);
-    if (!font) { de_log("[history] could not load %s", FONT_PATH); intraFontShutdown(); return; }
-    intraFontSetEncoding(font, INTRAFONT_STRING_UTF8);
-    intraFontSetStyle(font, TEXT_SIZE, WHITE, 0, 0.0f, INTRAFONT_ALIGN_LEFT);
+    if (font) {
+        intraFontSetEncoding(font, INTRAFONT_STRING_UTF8);
+        intraFontSetStyle(font, TEXT_SIZE, WHITE, 0, 0.0f, INTRAFONT_ALIGN_LEFT);
+    } else {
+        const int err = font_fallback_open();
+        if (err) { de_log("[history] could not load %s, sceFont fallback %d", FONT_PATH, err); intraFontShutdown(); return; }
+    }
     layout(font);
 
     int last = g_lines * LINE_H + 8 - (VIEW_BOTTOM - VIEW_TOP);
@@ -167,6 +181,7 @@ void history_run(void)
         if (scroll > (float)last) scroll = (float)last;
     }
     while (buttons() & close) sceDisplayWaitVblankStart();
-    intraFontUnload(font);
+    if (font) intraFontUnload(font);
+    else font_fallback_close();
     intraFontShutdown();
 }

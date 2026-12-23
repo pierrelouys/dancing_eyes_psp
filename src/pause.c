@@ -118,7 +118,6 @@ static void draw_menu(const char *title, const char *const *item, int count, int
     text_centred(64, 2, title);
     for (int i = 0; i < count; i++) {
         const int y = 140 + i * 28, x = (480 - (int)strlen(item[i]) * 16) / 2;
-        if (i == selected) text(x - 32, y, 1, BRIGHT, ">");
         text(x, y, 1, i == selected ? BRIGHT : DIMMED, item[i]);
     }
     gpu_ge_overlay_show();

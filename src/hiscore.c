@@ -1,6 +1,6 @@
 /* hiscore.c - keeps the RANKING table in hiscore.dat next to the game.
- * The arcade board does not: the game rebuilds its default table at every boot (guest 0x80060d7c, called once from 0x8005c308) and the
- * EEPROM block (0x802b56b0, 232 bytes) ends below it.  So the table itself is saved: guest 0x802b57a0, six 8-byte rows of
+ * The arcade board does not: the game rebuilds its default table at every boot.  So the table itself is saved.  Addresses are those of the
+ * JAPANESE program the port runs (disasm/jp): initializer 0x800609ac, table 0x802b5350, six 8-byte rows of
  * { u32 score, u8 round-1, u8 initials[3] }.  No game code is patched: once the defaults appear the file is copied over them, and
  * from then on a change is written after it has stayed still for a second (initials are entered letter by letter). */
 #include "hiscore.h"
@@ -12,7 +12,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#define TABLE_GUEST   0x802b57a0u
+#define TABLE_GUEST   0x802b5350u
 #define ROWS          6
 #define TABLE_BYTES   (ROWS * 8)
 #define SETTLE_FRAMES 60
@@ -54,18 +54,20 @@ static int read_file(const char *path, uint8_t *out)
 }
 
 /* written to a temporary file first, so a power-off cannot leave only half a table */
-static void write_file(const uint8_t *table)
+static int write_file(const uint8_t *table)
 {
     HiFile f = { MAGIC, checksum(table), { 0 } };
     memcpy(f.table, table, TABLE_BYTES);
     const SceUID fd = sceIoOpen(g_tmp, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
-    if (fd < 0) { de_log("[hiscore] cannot create %s: 0x%08x", g_tmp, (unsigned)fd); return; }
+    if (fd < 0) { de_log("[hiscore] cannot create %s: 0x%08x", g_tmp, (unsigned)fd); return 0; }
     const int n = sceIoWrite(fd, &f, sizeof f);
     sceIoClose(fd);
-    if (n != (int)sizeof f) { de_log("[hiscore] write failed: %d", n); return; }
+    if (n != (int)sizeof f) { de_log("[hiscore] write failed: %d", n); return 0; }
     sceIoRemove(g_path);
     const int rc = sceIoRename(g_tmp, g_path);
-    if (rc < 0) de_log("[hiscore] rename failed: 0x%08x", (unsigned)rc);
+    if (rc < 0) { de_log("[hiscore] rename failed: 0x%08x", (unsigned)rc); return 0; }
+    de_log("[hiscore] saved %s", g_path);
+    return 1;
 }
 
 static const uint8_t *table_ptr(void) { return (const uint8_t *)(uintptr_t)loader_guest_to_host(TABLE_GUEST); }
@@ -75,28 +77,32 @@ static void save_if_changed(const uint8_t *t)
     uint8_t now[TABLE_BYTES];
     memcpy(now, t, TABLE_BYTES);
     if (!memcmp(now, g_saved, TABLE_BYTES)) return;
-    write_file(now);
-    memcpy(g_saved, now, TABLE_BYTES);              /* also after a failure: no retry every frame */
+    if (write_file(now)) memcpy(g_saved, now, TABLE_BYTES);   /* a failed save is tried again after the next change and on HOME */
 }
 
 void hiscore_vblank(void)
 {
     uint8_t *t = (uint8_t *)table_ptr();
     if (!g_ready) {
-        if (!defaults_present(t)) return;
+        static unsigned waited;
+        if (!defaults_present(t)) {
+            if (++waited % 600 == 0) de_log("[hiscore] still no default table at %p after %u vblanks: %08x %08x", (void *)t, waited, (unsigned)((uint32_t *)t)[0], (unsigned)((uint32_t *)t)[1]);
+            return;
+        }
         /* full paths: the exit callback thread has its own working directory */
         char dir[256];
         if (!getcwd(dir, sizeof dir)) strcpy(dir, ".");
         const char *sep = dir[0] && dir[strlen(dir) - 1] == '/' ? "" : "/";
         snprintf(g_path, sizeof g_path, "%s%shiscore.dat", dir, sep);
         snprintf(g_tmp, sizeof g_tmp, "%s%shiscore.tmp", dir, sep);
-        if (read_file(g_path, t) || read_file(g_tmp, t)) de_log("[hiscore] table loaded");
+        const int loaded = read_file(g_path, t) || read_file(g_tmp, t);
+        de_log("[hiscore] ready: table at %p, file %s, %s", (void *)t, g_path, loaded ? "loaded" : "none yet");
         memcpy(g_saved, t, TABLE_BYTES);
         memcpy(g_seen, t, TABLE_BYTES);
         g_ready = 1;
         return;
     }
-    if (memcmp(t, g_seen, TABLE_BYTES)) { memcpy(g_seen, t, TABLE_BYTES); g_still = 0; return; }
+    if (memcmp(t, g_seen, TABLE_BYTES)) { memcpy(g_seen, t, TABLE_BYTES); g_still = 0; de_log("[hiscore] table changed"); return; }
     if (g_still < SETTLE_FRAMES && ++g_still == SETTLE_FRAMES) save_if_changed(t);
 }
 

@@ -138,6 +138,34 @@ GV_INLINE uint32_t light_fast(const uint32_t *rec, const uint32_t rgbc)
     return (packed & 0x00ffffffu) | (rgbc & 0xff000000u);
 }
 
+/* light_fast over `n` consecutive records: the same VFPU operations in one loop.  The colour is loaded and the result stored by the VFPU
+ * itself, so the CPU never waits on an mfv for a record.  The code byte rides in element 3: vuc2ifs.s spreads it there, the .t operations
+ * leave it alone and vi2uc.q packs it back into the top byte. */
+GV_INLINE void light_fast_run(const uint32_t *rec, uint32_t *dst, int32_t n)
+{
+    if (n <= 0) return;
+    __asm__ volatile (
+        ".set    push\n"
+        ".set    noreorder\n"
+        "1:\n"
+        "lv.s    S530, 0(%[rec])\n" "lv.s    S531, 4(%[rec])\n"
+        "vs2i.p  C430, C530\n" "vi2f.t  C430, C430, 16\n"
+        "vdot.t  S730, C400, C430\n" "vdot.t  S731, C410, C430\n" "vdot.t  S732, C420, C430\n"
+        "vmax.t  C730, C730, C500\n" "vmin.t  C730, C730, C520\n"
+        "vdot.t  S430, C600, C730\n" "vdot.t  S431, C610, C730\n" "vdot.t  S432, C620, C730\n"
+        "vadd.s  S430, S430, S613\n" "vadd.s  S431, S431, S623\n" "vadd.s  S432, S432, S703\n"
+        "vmax.t  C430, C430, C500\n" "vmin.t  C430, C430, C520\n"
+        "lv.s    S730, 8(%[rec])\n" "vuc2ifs.s C530, S730\n" "vi2f.t  C530, C530, 23\n" "vscl.t  C530, C530, S513\n"
+        "vmul.t  C530, C530, C430\n" "vscl.t  C530, C530, S503\n" "vmin.t  C530, C530, C510\n"
+        "vf2iz.t C530, C530, 23\n" "vi2uc.q S730, C530\n" "sv.s    S730, 0(%[dst])\n"
+        "addiu   %[n], %[n], -1\n"
+        "addiu   %[rec], %[rec], 12\n"
+        "bnez    %[n], 1b\n"
+        "addiu   %[dst], %[dst], 4\n"
+        ".set    pop\n"
+        : [rec] "+r"(rec), [dst] "+r"(dst), [n] "+r"(n) : : "memory");
+}
+
 /* leave the registers of the last NCCS behind (the caller sets V0 / RGBC / the RGB FIFO as its loop does) */
 GV_INLINE void light_publish_state(const light_state *st)
 {

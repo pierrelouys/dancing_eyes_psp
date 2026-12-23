@@ -305,3 +305,42 @@
 - third_party/miniz removed (host tests fetch it to ~/.cache, tools/host/miniz.sh).
 - src/pspprof.h, src/kernel/as_reg_compat.h, src/gprof_mcount.S were copies of PSPSDK files: removed, PROF=1 links -lpspprof.
 - Exit fix (2026-12-23) confirmed working on hardware by the user, before this change.
+
+## 2026-12-23 model runs span objects (not compiled, not run)
+- gpu_ge.c: back-to-back models with the same texture/palette share one draw; closed by opaque 2D, uploads, area changes, present. Draw order of models unchanged. texbind now counts real GE texture changes.
+
+## 2026-12-23 model polygon builder (not compiled, not run)
+- gte_native.c: uv bounds read from the packet and each GE vertex stored once (no read-back); one loop per primitive kind (copies removed again, next entry). Same vertex output intended. Instrumentation unchanged.
+
+## 2026-12-23 "virtual data-ROM window overlaps guest RAM" (not compiled, not run)
+- Heap and program sit below the guest block, so their size decides whether the 8 MiB virtual data-ROM window stops short of guest RAM.
+  Suspected trigger: the eight builder loop copies growing the program (PROF_EXITS=1 most of all). Not confirmed by a link map or log.
+- gte_native.c: the eight loop copies stay (they are what is being tested).
+- hwtrap.c: the ~3 MB planner scratch is a temporary partition block, not heap.  GE vertex pool (512 KiB) is a partition block too.
+- main.c: PSP_HEAP_SIZE_KB 4608 -> 2048.  Data-ROM window moves 2.5 MiB down; 2 MiB more user memory free at run time.
+- loader.c: logs the headroom in KiB; the error reports the excess.
+
+## 2026-12-23 model facing test (not compiled, not run)
+- gte_native.c: nclip_area uses two multiplies (same result mod 2^32, checked on the host with 1e6 cases).  The model builder calls it after the
+  screen tests, and for a quad's second triangle only if the first faces away; the last NCLIP's registers are written once after the loops.
+
+## 2026-12-23 vertex routines: slow tails removed (not compiled, not run)
+- gte_native.c: TransformVertexTriples, ProjectFade*, BoxOutsideScreen use the VFPU float path for every vertex and publish no GTE data registers
+  or FLAG (ProjectFade still writes the far colour).  CompMatrix no longer publishes its last MVMVA.
+- Basis: gtecov summary (live GTE routines all native), native readers checked, the 8 packet-builder call sites follow a projector.
+- To check on hardware: model shapes, fades, objects appearing/disappearing at screen edges and close to the camera.
+- 2026-12-23: graphics on the Media Engine: model transform / fade / polygon build and the 2D packet path run from one queue (src/gme.c, src/gme_exec.c) served by the audio task while its ring is full; vertices + run list come back, the game thread binds and draws at fences; frame list built unstalled (GU_SEND) and sent at present; superseded image blocks live one frame longer; slot counters start at 1. NOT compiled, NOT run.
+- 2026-12-23: ME model jobs now write back / invalidate only the ranges they read (whole cache only when a range exceeds 16 KiB). NOT compiled, NOT run.
+- 2026-12-23: GE no longer waited for at present (two list + vertex pool halves, flip from the GE finish callback); ME queue wait reads the timer only while waiting; queue 256 -> 1024 slots. NOT compiled, NOT run.
+- 2026-12-23: ME executor: commands read through the cache, output counts private until the queue drains, vertex lines claimed with cache 0x18; idle pause; 0xBCC00000 block off while the ME task runs (restored on exit). Switches in gme.h. NOT compiled, NOT run.
+- 2026-12-23: model job handoff and GTE maths (NOT compiled, NOT run): vertex snapshots claim/fill/write back line by line, builder writes back only the lines the ME reads, inline cache ops instead of syscalls (gte_native.c); CompMatrix on the integer ALU (2e6 host cases match the definition); LightColors bulk records in one VFPU loop, light_fast_run (gte_light_pipeline_inl.h).
+- 2026-12-23: sound level (NOT compiled for PSP, NOT run): snd_engine_frame applies +6 dB through a peak limiter (SND_GAIN_Q12, snd_engine.c) in place of the hard clamp; measured by rendering every track on the host from the ROM.
+- 2026-12-23: memory (NOT compiled, NOT run): both GE vertex pools (1 MiB) moved into the unused part of the resident data-ROM block; PSP_LARGE_MEMORY = 0 (no extended memory on Slim).
+
+## 2026-12-23 high score save: logging and retry (not compiled for PSP, not run)
+- src/hiscore.c: logs ready / table changed / saved / missing default table; a failed save stays pending. No file until the table changes.
+- Why no file appears after entering a score is still unknown.
+
+## 2026-12-23 high score table address (not compiled for PSP, not run)
+- Cause of nothing being saved: hiscore.c used 0x802b57a0, from disasm/game_80008000.asm. The port runs the JP program: table is 0x802b5350
+  (disasm/jp, init 0x800609ac). de_log showed 0x802b57a0 all zeros for a whole session.

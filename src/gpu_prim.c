@@ -8,6 +8,7 @@
  * @host 0x80078fc0 ClearOTag core (no-op)   @host 0x800781f4 DrawOTag (no-op: packets are drawn by gpu_link)
  */
 #include "gpu.h"
+#include "gme.h"
 #include "pause.h"
 #include "loader.h"
 #include "perf.h"
@@ -26,7 +27,8 @@ static PrimEnv E;
 
 static struct { uint32_t packets, tri, quad, rect, line, fill, vram_up, vram_copy, env, frames, drawn_frames; } S;   /* per-frame counters */
 
-uint8_t gpu_slot_links[4096] __attribute__((aligned(64)));
+/* z word of the next command (gme.h): a linked packet takes one depth in its table slot, the commands after the first keep it */
+static uint32_t g_zop = GME_Z_BG;
 static inline int sx11(uint32_t w) { return (int32_t)(w << 21) >> 21; }
 static inline int sy11(uint32_t w) { return (int32_t)(w << 5) >> 21; }
 
@@ -36,6 +38,8 @@ void gpu_reset(void)
     E.area_x1 = 639; E.area_y1 = 239;
     gpu_ge_set_area(0, 0, 639, 239); gpu_ge_set_offset(0, 0); gpu_ge_set_display(640, 240);
 }
+
+void gpu_mark_drawn(void) { E.drew_since_present = 1; }
 
 /* ---- display control: what libgpu's GP1 writes meant ---- */
 void gpu_display_command(uint32_t word)
@@ -52,7 +56,7 @@ void gpu_display_command(uint32_t word)
                    (unsigned)S.tri, (unsigned)S.quad, (unsigned)S.rect, (unsigned)S.line, (unsigned)S.fill, (unsigned)S.vram_up, (unsigned)S.vram_copy, (unsigned)S.env, (unsigned)S.packets,
                    E.drew_since_present ? "presented" : "nothing drawn (no present)");
         S.tri = S.quad = S.rect = S.line = S.fill = S.vram_up = S.vram_copy = S.env = S.packets = 0;
-        if (E.drew_since_present) { gpu_ge_present(); E.drew_since_present = 0; S.drawn_frames++; memset(gpu_slot_links, 0, sizeof gpu_slot_links); pause_frame(); }
+        if (E.drew_since_present) { gpu_ge_present(); E.drew_since_present = 0; S.drawn_frames++; pause_frame(); }
         break;
     case 0x08: {
         static const int widths[4] = { 256, 320, 512, 640 };
@@ -102,7 +106,6 @@ static inline uint32_t state_key(int textured, int semi, uint32_t clut)
     }
     return k;
 }
-static inline uint32_t pack_xy(uint32_t xy) { return (uint32_t)(uint16_t)sx11(xy) | (uint32_t)sy11(xy) << 16; }
 /* packet u,v bytes -> the GE's u | v<<16, through the texture window when one is set */
 static inline uint32_t pack_uv(uint32_t uv)
 {
@@ -114,41 +117,38 @@ static inline uint32_t pack_uv(uint32_t uv)
     return u | v << 16;
 }
 
-int gpu_texture_window_active(void) { return (E.win_mask_x | E.win_mask_y) != 0; }
-
-static inline __attribute__((always_inline)) void prim_polygon(const uint32_t *w, uint32_t cmd)          /* POLY_F3/F4/FT3/FT4/G3/G4/GT3/GT4: packet -> GE vertices */
+static inline uint32_t env_word(void)
 {
-    const int quad = (cmd >> 3) & 1, tex = (cmd >> 2) & 1, gouraud = (cmd >> 4) & 1, semi = (cmd >> 1) & 1, raw = cmd & 1;
+    return (gpu_ge_linear ? GME_ENV_LINEAR : 0u) | (uint32_t)E.win_mask_x << 1 | (uint32_t)E.win_mask_y << 6 | (uint32_t)E.win_off_x << 11 | (uint32_t)E.win_off_y << 16;
+}
+static GmeCmd *draw_cmd(uint32_t op, uint32_t key)
+{
+    GmeCmd *c = gme_begin(op);
+    c->z = g_zop; c->key = key; c->env = env_word();
+    if (g_zop != GME_Z_BG) g_zop = GME_Z_KEEP;
+    return c;
+}
+
+static inline __attribute__((always_inline)) void prim_polygon(const uint32_t *w, uint32_t cmd)          /* POLY_F3/F4/FT3/FT4/G3/G4/GT3/GT4: queued with its packet words */
+{
+    const int quad = (cmd >> 3) & 1, tex = (cmd >> 2) & 1, gouraud = (cmd >> 4) & 1, semi = (cmd >> 1) & 1;
     const int stride = 1 + tex + gouraud;                          /* words per vertex */
     uint32_t clut = 0;
     if (tex) { clut = w[2] >> 16; set_texpage(w[2 + stride] >> 16); }
     E.drew_since_present = 1;
     if (quad) S.quad++; else S.tri++;
-    GeVertex *o = gpu_ge_reserve(state_key(tex, semi, clut), quad ? 6 : 3);
-    if (!o) return;
-    const uint32_t flat = 0xff000000u | ((tex && raw) ? 0x808080u : (w[0] & 0xffffffu));
-    const uint32_t *p = w + 1;
-    for (int i = 0; i < (quad ? 4 : 3); i++, p += stride) {
-        GeVertex *d = &o[i < 3 ? i : 5];
-        d->color = (gouraud && i && !(tex && raw)) ? 0xff000000u | (p[-1] & 0xffffffu) : flat;
-        d->xy = pack_xy(p[0]);
-        d->uv = tex ? pack_uv(p[1]) : 0;
-        d->z = gpu_ge_z;
-    }
-    if (tex) gpu_uv_fit(o, quad ? 4 : 3);
-    if (quad) { o[3] = o[1]; o[4] = o[2]; }                        /* triangles (0,1,2) and (1,2,3) */
+    GmeCmd *c = draw_cmd(GME_POLY, state_key(tex, semi, clut));
+    const int len = 1 + (quad ? 4 : 3) * (1 + tex) + (gouraud ? (quad ? 3 : 2) : 0);
+    for (int i = 0; i < len; i++) c->w[i] = w[i];
+    gme_submit();
 }
 
 static void rect_tile(uint32_t key, int x, int y, int u, int v, int rw, int rh, uint32_t color)
 {
-    GeVertex *o = gpu_ge_reserve(key, 6);
-    if (!o) return;
-    const uint32_t l = (uint16_t)x, r = (uint16_t)(x + rw), t = (uint32_t)(uint16_t)y << 16, b = (uint32_t)(uint16_t)(y + rh) << 16;
-    const uint32_t z = gpu_ge_z;
-    const int e = gpu_ge_linear ? 8 : 0;                   /* half a texel inside, see gpu_uv_fit; a sprite's far edge is exactly u + width */
-    const uint32_t ul = (uint32_t)(u * 16 + e), ur = (uint32_t)((u + rw) * 16 - e), vt = (uint32_t)(v * 16 + e) << 16, vb = (uint32_t)((v + rh) * 16 - e) << 16;
-    o[0] = (GeVertex){ ul | vt, color, l | t, z }; o[1] = o[3] = (GeVertex){ ur | vt, color, r | t, z };
-    o[2] = o[4] = (GeVertex){ ul | vb, color, l | b, z }; o[5] = (GeVertex){ ur | vb, color, r | b, z };
+    GmeCmd *c = draw_cmd(GME_RECT, key);
+    c->w[0] = (uint32_t)x; c->w[1] = (uint32_t)y; c->w[2] = (uint32_t)u; c->w[3] = (uint32_t)v;
+    c->w[4] = (uint32_t)rw; c->w[5] = (uint32_t)rh; c->w[6] = color;
+    gme_submit();
 }
 /* SPRT/TILE: sprites run past texel 255 and wrap (the page repeats: GE_REPEAT on a 256x256 page).  Cut into tiles of at most 256 texels per axis. */
 static void prim_rect(const uint32_t *w, uint32_t cmd)
@@ -176,10 +176,9 @@ static void line_segment(uint32_t xy0, uint32_t rgb0, uint32_t xy1, uint32_t rgb
 {
     S.line++;
     E.drew_since_present = 1;
-    GeVertex *o = gpu_ge_reserve(state_key(0, semi, 0) | GE_LINE, 2);
-    if (!o) return;
-    o[0] = (GeVertex){ 0, 0xff000000u | (rgb0 & 0xffffffu), pack_xy(xy0), gpu_ge_z };
-    o[1] = (GeVertex){ 0, 0xff000000u | (rgb1 & 0xffffffu), pack_xy(xy1), gpu_ge_z };
+    GmeCmd *c = draw_cmd(GME_LINE, state_key(0, semi, 0) | GE_LINE);
+    c->w[0] = rgb0; c->w[1] = xy0; c->w[2] = rgb1; c->w[3] = xy1;
+    gme_submit();
 }
 /* LINE_F2/G2 and the polyline forms: the whole line list is inside the packet, ending at the 0x5xxx5xxx terminator.  Returns the words used. */
 static uint32_t prim_line(const uint32_t *w, uint32_t n, uint32_t cmd)
@@ -274,22 +273,12 @@ void gpu_run_packet(const uint32_t *w, uint32_t n)
 
 /* ---- no ordering table: every routine that linked a packet now calls here and the packet is drawn at once ---- */
 #define OT_GUEST 0x802158e0u                                  /* two tables of 4096 words; only their addresses still carry a depth */
-/* Order inside one table slot: the console prepends, so a packet linked LATER is drawn first and lies UNDER the earlier ones.  A slot
- * spans 16 depth values; each link takes the next lower one, so a later see-through packet (the HUD panel behind the item icons) fails
- * the depth test against what was linked before it.  Past 15 links the rest share the last value. */
-#define SLOT_SUB_MAX 14u
-static uint32_t slot_depth(uint32_t slot)
-{
-    const uint32_t sub = gpu_slot_links[slot];
-    if (sub < SLOT_SUB_MAX) gpu_slot_links[slot] = (uint8_t)(sub + 1u);
-    return (uint16_t)(gpu_z_from_slot(slot) - sub);
-}
 /* One linked packet, `off` = its ordering-table entry relative to the tables.  Almost every packet is one polygon or one line list: that
- * first command is run here directly, anything after it goes through gpu_run_packet. */
+ * first command is run here directly, anything after it goes through gpu_run_packet.  The slot's depth counter belongs to the executor. */
 static inline __attribute__((always_inline)) void link_at(uint32_t off, const uint32_t *packet)
 {
     const int perf_prev = perf_enter(PB_GE_BUILD);
-    gpu_ge_z = off < 0x8000u ? slot_depth((off & 0x3fffu) >> 2) : 0x7fffu;
+    g_zop = off < 0x8000u ? GME_Z_SET | ((off & 0x3fffu) >> 2) : GME_Z_BG;
     const uint32_t n = packet[0] >> 24;
     if (n) {
         const uint32_t *const w = packet + 1;
@@ -301,7 +290,8 @@ static inline __attribute__((always_inline)) void link_at(uint32_t off, const ui
         } else if (cmd - 0x40u < 0x20u) { S.packets++; used = prim_line(w, n, cmd); }
         if (used < n) gpu_run_packet(w + used, n - used);
     }
-    gpu_ge_z = 0x7fffu;
+    if (g_zop & GME_Z_SET) { gme_begin(GME_ZONLY)->z = g_zop; gme_submit(); }    /* nothing drawn: the slot still counts the link */
+    g_zop = GME_Z_BG;
     perf_leave(perf_prev);
 }
 void gpu_link(const void *entry, const uint32_t *packet)
