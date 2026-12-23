@@ -3,14 +3,7 @@
 # usage: tools/host/test.sh   (from anywhere; needs gcc, python3+numpy, and network once to fetch miniz source)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT"
-TP="$ROOT/third_party/miniz"
-if [[ ! -f "$TP/miniz.c" ]]; then
-  echo "[test] fetching miniz 3.1.2 source (host test only; the PSP build uses the psp-packages miniz)"
-  mkdir -p "$ROOT/third_party/miniz" && cd "$ROOT/third_party"
-  curl -fsSL https://codeload.github.com/richgel999/miniz/tar.gz/refs/tags/3.1.2 | tar xz
-  cp miniz-3.1.2/miniz*.[ch] miniz/ && echo '#define MINIZ_EXPORT' > miniz/miniz_export.h && rm -rf miniz-3.1.2
-  cd "$ROOT"
-fi
+MINIZ_DIR="$(tools/host/miniz.sh)"; export MINIZ_DIR
 make -C tools/host -j"$(nproc)" romtest
 OUT="$(mktemp -d)"; trap 'rm -rf "$OUT"' EXIT
 mkdir -p "$OUT/c" "$OUT/py" "$OUT/rom"

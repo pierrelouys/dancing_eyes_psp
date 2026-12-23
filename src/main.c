@@ -11,7 +11,8 @@
 #include <string.h>
 #include <unistd.h>
 #include "rom.h"
-#include "sound_sas.h"
+#include <psppower.h>
+#include "sound.h"
 #include "loader.h"
 #include "memory_meter.h"
 #include "de_log.h"
@@ -19,6 +20,7 @@
 #include "monitor.h"
 #include "kernel_bridge.h"
 #include "perf.h"
+#include "hiscore.h"
 
 PSP_MODULE_INFO("DancingEyesPSP", 0, 1, 0);   /* USER mode; kernel-only calls go through the embedded dekernel.prx (kernel_bridge.c) */
 PSP_MAIN_THREAD_ATTR(PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU);
@@ -27,11 +29,18 @@ PSP_MAIN_THREAD_STACK_SIZE_KB(64);
 /* The C heap must NOT swallow all user memory: the loader allocates guest RAM and the guest windows from the user partition afterwards. */
 PSP_HEAP_SIZE_KB(4608);     /* GE vertex pool/batch + miniz.  Image texels are partition blocks (gpu_partition_alloc): a bigger heap would move the guest block up and the virtual data-ROM window would run into guest RAM */
 
-static int exit_cb(int a, int b, void *c) { (void)a; (void)b; (void)c; sceKernelExitGame(); return 0; }
+static int exit_cb(int a, int b, void *c) { (void)a; (void)b; (void)c; de_log("[exit] HOME: saving"); hiscore_flush(); de_log("[exit] stopping sound"); sound_shutdown(); de_log("[exit] sceKernelExitGame"); sceKernelExitGame(); return 0; }
+static int power_cb(int a, int flags, void *c)
+{
+    (void)a; (void)c;
+    if (flags & PSP_POWER_CB_SUSPENDING) sound_suspend();
+    if (flags & PSP_POWER_CB_RESUME_COMPLETE) sound_resume();
+    return 0;
+}
 static int cb_thread(SceSize args, void *argp)
-{ (void)args; (void)argp; int id = sceKernelCreateCallback("exit", exit_cb, NULL); sceKernelRegisterExitCallback(id); sceKernelSleepThreadCB(); return 0; }
+{ (void)args; (void)argp; int id = sceKernelCreateCallback("exit", exit_cb, NULL); sceKernelRegisterExitCallback(id); scePowerRegisterCallback(-1, sceKernelCreateCallback("power", power_cb, NULL)); sceKernelSleepThreadCB(); return 0; }
 static void setup_callbacks(void)
-{ int id = sceKernelCreateThread("cb", cb_thread, 0x11, 0xFA0, PSP_THREAD_ATTR_USER, 0); if (id >= 0) sceKernelStartThread(id, 0, 0); }
+{ int id = sceKernelCreateThread("cb", cb_thread, 0x11, 0x4000, PSP_THREAD_ATTR_USER, 0); if (id >= 0) sceKernelStartThread(id, 0, 0); }
 
 /* Start-up failure (ROM missing / unreadable, no memory): say exactly why, on screen and in the log, and wait for HOME. */
 static void fatal(const char *why)
@@ -77,15 +86,16 @@ static int game_thread(SceSize args, void *argp)
     de_log("[main] user memory: %u KiB free, largest block %u KiB; main thread id %x", (unsigned)sceKernelTotalFreeMemSize() / 1024u, (unsigned)sceKernelMaxFreeMemSize() / 1024u, (unsigned)sceKernelGetThreadId());
     if (kernel_bridge_start()) fatal("kernel bridge (dekernel.prx) failed to load - needs CFW and a writable game folder");
     if (de_fault_install() < 0) fatal("could not register the exception handler through the kernel bridge");
-    monitor_start(sceKernelGetThreadId());
+
     DE_STEP("find the ROM chips in the folder's zips (unpacks compressed ones once)");
     rom_set_notice(rom_notice);
     if (rom_open(".")) fatal(rom_error());
     DE_STEP("load + relocate the original game image");
     if (loader_load()) fatal(loader_error());
-    memory_meter_start();
-    if (sound_sas_start()) de_log("[main] sound driver did not start");
-    perf_start(sceKernelGetThreadId());
+    if (g_log_on) memory_meter_start();
+    if (sound_start()) de_log("[main] sound driver did not start");
+    if (g_log_on) monitor_start(sceKernelGetThreadId());
+    if (g_log_on) perf_start(sceKernelGetThreadId());
     /* probe 2: the last "[probe]" line in de_log.txt names the step that hangs the console */
     de_log("[probe] 2: syscalls with sp in guest RAM");
     call_on_stack((uint32_t)(uintptr_t)loader_map()->ram + 0x3ffff0u, guest_stack_probe);

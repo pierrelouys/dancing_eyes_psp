@@ -3,6 +3,7 @@
  * c76_track.c: mailbox + sequencer.  c76_voice.c: per-voice pitch / envelope / pan.  Both run once per 1/120 s in c76_tick(). */
 #ifndef C76_H
 #define C76_H
+#include <stddef.h>
 #include <stdint.h>
 #define C76_VOICES  32
 #define C76_TRACKS  32
@@ -27,10 +28,19 @@ void c76_tick(void);
 
 /* ---- shared between the two halves ---- */
 typedef struct { uint16_t time, rec, param; uint8_t cls, key; } C76Event;
-extern const uint8_t *c76_sprog;
-extern C76Host  c76_host;
-extern uint16_t c76_time;
-extern int      c76_pan_law;
+/* All sequencer state is reached through pointers, so it can live in main RAM (default) or in the Media Engine's eDRAM (me_audio_task.c).
+ * The pointers have cache lines of their own: the ME writes them. */
+typedef struct { const uint8_t *sprog; C76Host host; uint16_t time; int pan_law; } C76Common;
+typedef struct { C76Common *com; void *track; } __attribute__((aligned(64))) C76Ptr;
+extern C76Ptr c76_ptr;
+#define c76_sprog   (c76_ptr.com->sprog)
+#define c76_host    (c76_ptr.com->host)
+#define c76_time    (c76_ptr.com->time)
+#define c76_pan_law (c76_ptr.com->pan_law)
+size_t c76_state_bytes(void);
+void c76_state_attach(void *mem);                     /* mem: c76_state_bytes(), 64-byte aligned, zeroed.  Call c76_init() next */
+size_t c76_voice_state_bytes(void);
+void c76_voice_attach(void *mem);
 uint8_t  c76_rd8(uint16_t a);                         /* sound CPU addresses 0x4000..0xbfff */
 uint16_t c76_rd16(uint16_t a);
 void     c76_wr8(uint16_t a, uint8_t v);

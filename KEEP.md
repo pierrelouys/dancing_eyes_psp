@@ -1,7 +1,7 @@
 # DO NOT DELETE
 - rom/danceyes.zip : original ROM dumps (14 files). Required for everything. Never strip from zips.
 - disasm/          : generated disassembly + function list + strings. Never strip from zips. Add to it, don't regenerate.
-- third_party/miniz/ : miniz 3.1.2 source, used ONLY by the host test tool (the PSP build links the psp-packages miniz). Small; keep.
+- third_party/ holds only what psp-packages / PSPSDK cannot supply (me-mist and its dmacplus.h).  Do not vendor anything they ship.
 - The game reads rom/danceyes.zip directly at run time (copy it next to the EBOOT). No pre-converted packs exist or are needed.
 - out/ is NOT shipped (user can't pass >30MB). Regenerate with: python3 tools/build_out.py .   (extracts rom/raw, writes out/ ; delete rom/raw afterwards)
 Zip budget: keep the whole zip < 30MB.

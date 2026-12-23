@@ -71,7 +71,7 @@ static void log_access(const HwDevice *d, uint32_t pc, uint32_t g, int store, in
     g_prev.pc = pc; g_prev.addr = g; g_prev.value = value; g_prev.store = (uint8_t)store; g_prev.bytes = (uint8_t)bytes;
     static const char *const k_op[2][5] = { { "?", "R1 ->", "R2 ->", "?", "R4 ->" }, { "?", "W1 <-", "W2 <-", "?", "W4 <-" } };
     de_trace(LC_HW, "%s guest %08x %s %08x   pc=%08x", (uint32_t)(uintptr_t)d->name, g, (uint32_t)(uintptr_t)k_op[store][bytes], value, pc, 0);
-    snprintf(g_last_hw, sizeof g_last_hw, "%s %s%d %08x %s %08x pc=%08x", d->name, store ? "W" : "R", bytes, (unsigned)g, store ? "<-" : "->", (unsigned)value, (unsigned)pc);
+    if (g_log_on) snprintf(g_last_hw, sizeof g_last_hw, "%s %s%d %08x %s %08x pc=%08x", d->name, store ? "W" : "R", bytes, (unsigned)g, store ? "<-" : "->", (unsigned)value, (unsigned)pc);
 }
 
 static uint32_t site_host_pc(uint32_t idx);

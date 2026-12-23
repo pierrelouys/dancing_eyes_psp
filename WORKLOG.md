@@ -230,3 +230,78 @@
 2026-12-22: crash at 8007537c (t7 clobbered across SquareRootSeed hook); GUEST_HOOK wrappers now preserve every register but v0, plus hi/lo; NOT built or run
 2026-12-22: link error: restored the 25 GUEST_HOOK declarations cut from guest_call.S; NOT built or run
 2026-12-22: real-HW start screen crawl: per-call trace lines over host0 cut to a small live budget (flight recorder unchanged); NOT built or run
+2026-12-22: once-a-second hitch: profiler, memory sampler and console echo off by default (file 'perflog' enables); 10 s fps line and >500 ms frame line added; NOT built or run
+2026-12-22: stall monitor behind 'perflog' too; model polygons write GE vertices directly into the pool (stack copy + memcpy removed); NOT built or run
+2026-12-22: analog stick wired as 8-way lever; per-frame display-mode log line now on change only; NOT built or run
+2026-12-22: 'perflog' file replaced by build flags LOG_PSPLINK / LOG_NORMAL (default 1): all logging on/off; NOT built or run
+2026-12-22: runtime PSPLINK detection removed; logging is a build flag only (LOG; LOG_NORMAL in build.sh, LOG_PSPLINK in run.sh); README documents it; NOT built or run
+2026-12-22: README: performance section (time breakdown, hot routines, to-do)
+2026-12-22: psp-gprof: make PROF=1 (-pg, not on gte_fast/gte_matrix_vfpu); L+R starts/writes a capture (input.c); run.sh defaults PROF_PSPLINK=1, LOG_PSPLINK=0 and runs psp-gprof on each gmon.out; NOT built or run
+2026-12-22: psp-gprof fixes: tables in partition 5 (src/gprof_rt.c, from PSPSDK prof.c) instead of the C heap; -pg filtered out of gte_fast/gte_matrix_vfpu after build.mak's := (first fix did not hold); run.sh stops on check_fast_objs FAIL; NOT built or run
+2026-12-22: psp-gprof: optional PROF_EXITS=1 (-finstrument-functions, shadow stack of the game thread, prof_game_code for time outside C); off by default; NOT built or run
+2026-12-22: perf: CompMatrix's four MVMVAs batched in one VFPU block (rotate_four, gte_native.c); 2.0-2.2 ms/frame before (gprof/hook timers); NOT built or run
+2026-12-22: model polygon emit: vertex reservation inline (gpu_model_take), vertex cache lines claimed with CACHE 0x18, texture-window test once per object; hw-trap last-access string only built with LOG=1; NOT built or run
+2026-12-22: packet path: linked polygons/lines run from link_at without the gpu_run_packet loop, link_slot no longer goes through a table address, 2D batch cache lines claimed with CACHE 0x18; NOT built or run
+2026-12-22: box_outside_screen: vertex 0 no longer transformed, vertices 1..4 only while the box can still be off screen; NOT built or run
+2026-12-22: sound_sas: viewer-song crackle: a looped wave padded past 65535 samples was decimated and then never matched in the cache (reloaded on every key-on, on the sound thread); full-rate waves are no longer padded past the limit, and the cache also matches the level asked for; NOT built or run on PSP
+- 2026-12-22: pause menu (src/pause.c): START while the GAME task (0x8001c204, handler entry patched to report it) is in states 2..9; RESUME / EXIT GAME (with confirm) over the frozen frame in the game's big font (dc1vera TIM 0, read from the flash window); sound held, root counters moved on, stall monitor and fps line skip the gap; parse check and host layout preview only, NOT built or run
+
+## 2026-12-22 exit to title, link list (not compiled, not run)
+- Pause menu EXIT GAME returns to the attract loop: SEQUENCE (0x8005d4d0) entry is hooked (guest_call.S sequence_task_hook); it kills the task's
+  children (0x800127c4), resets state and player flags (pause.c pause_reset_to_title) and clears the 32 sound mailbox words.
+  To check on hardware: title appears, music stops, a new credit + START plays normally, no leftover graphics or fades, two players.
+- src/Makefile: dropped pspgum and the duplicate debug/display/ge/ctrl; pspnet, pspnet_apctl (added by build.mak) are filtered out.
+
+## 2026-12-22 texture filter (not compiled, not run)
+- Bilinear by default, FILTER item in the pause menu switches to nearest (gpu_ge_linear). Alpha test threshold 0x7f while bilinear.
+  To check on hardware: cutout edges, seams between sprites/tiles sharing a texture page, small text, frame rate in both settings.
+
+## 2026-12-22 sound on the Media Engine (not compiled, not run)
+- c76 sequencer/voice engine runs as a MIST task (src/me_audio*.c, third_party/me-mist + me-core + tools/embed_prx.py, taken from Yoshi's
+  Island PSP). State and the dc1sprog copy live in ME eDRAM. SAS calls, wave decode, PCM cache and output buffers stay on the SC / in main RAM.
+  SC fallback on PPSSPP ("kemulator:" devctl) or a failed start. c76 state is now reached through pointers.
+- To check on hardware: "AUDIO ON:" line, music and effects, pause, EXIT GAME stops the music, PSPLINK reload, PROF=1 build, sleep/resume.
+- build.sh release copies danceyes.zip and README.md.
+
+## 2026-12-22 all sound on the Media Engine (not compiled, not run)
+- sound_sas.c (SAS, decode cache, per-tick shared RAM copy) removed. New: snd_engine.c (sequencer host, mixer, eDRAM wave cache), sound.c
+  (wave reads only; SC fallback), me_audio*.c (looping MIST task, direct audio FIFO as in me-core's audio-local sample).
+- Device window is mapped uncached (loader.c) so both CPUs share the sound mailbox.
+- Before this: a 22:25 gprof showed the sound thread at 24.7% of samples (shared RAM copy 40.5 s, voice updates 25.4 s of 268 s).
+- Unverified: output sample rate and FIFO behaviour, volume keys, sleep/resume, PSPLINK reload while the loop runs, free eDRAM.
+
+## 2026-12-22 bilinear seam lines (not compiled, not run)
+- Vertex u,v now in 1/16 texel (tex scale 8). In bilinear mode sprites and textured polygons are kept half a texel inside their own texels
+  (rect_tile, gpu_uv_fit in gpu.h). No extra memory or GE work; a few CPU instructions per textured vertex.
+- To check on hardware: seam lines gone in both 2D and 3D, small text, nearest mode unchanged. Dark rims on cutout edges inside a sprite are
+  a separate effect (transparent texels are black) and are not addressed by this.
+
+## 2026-12-22 power-up icon quarter slice (not compiled, not run)
+- Packet dump: each icon glow is 4 see-through quads in one slot; the first got z = the slot's base, equal to the directly emitted model polygon
+  under it, and passed GU_GEQUAL. Direct model polygons now mark their slot (gpu_slot_take), so later links get a lower z. Dump removed.
+
+## 2026-12-23 XMB icon (not compiled, not run)
+- src/ICON0.PNG (144x80, user-supplied logo) packed into EBOOT.PBP via PSP_EBOOT_ICON.
+
+## 2026-12-23 high scores saved to file (not compiled, not run)
+- src/hiscore.c: RANKING table (guest 0x802b57a0, 6 x 8 bytes) -> hiscore.dat in the game folder. Loaded once the boot code has written the
+  default table (0x80060d7c), saved 1 s after a change and on HOME exit. The arcade does not persist it (outside the EEPROM block).
+- EEPROM settings/bookkeeping (0x802b56b0, 232 bytes <-> 1fa30400) are still not saved.
+- To check on hardware: set a score, wait for the ranking screen, quit, restart: score and initials are back.
+
+## 2026-12-23 "stubs out of order" link warning (not compiled, not run)
+- Likely cause (from pspsdk sources, not from a link map): sceRtc stubs pulled in two passes (history.c early, cglue utime late).
+- Fix: -Wl,-u,sceRtcSetTime_t in src/Makefile pulls both in the same pass. history.c keeps sceRtcGetCurrentClockLocalTime.
+
+## 2026-12-23 exit hang since the ME audio (not compiled, not run)
+- me_audio_stop: meMistWait() before anything else goes to the ME; audio clock bits restored to what they were (were cleared); no eDRAM free on
+  exit or when the task did not stop. Cause not confirmed on hardware. de_log lines "[exit]" / "[me] stop" name the step it stops at (LOG=1).
+
+## 2026-12-23 intraFont from psp-packages (not compiled, not run)
+- third_party/intraFont removed; src/Makefile links -lintrafont, build.sh installs libintrafont if missing.
+
+## 2026-12-23 vendored copies removed (not compiled, not run)
+- third_party/me-core -> psp-packages libmecore (-lme-core); dmacplus.h is not in it and moved to third_party/me-mist.
+- third_party/miniz removed (host tests fetch it to ~/.cache, tools/host/miniz.sh).
+- src/pspprof.h, src/kernel/as_reg_compat.h, src/gprof_mcount.S were copies of PSPSDK files: removed, PROF=1 links -lpspprof.
+- Exit fix (2026-12-23) confirmed working on hardware by the user, before this change.

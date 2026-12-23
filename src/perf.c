@@ -191,10 +191,33 @@ void perf_leave_timed(int previous)
 }
 
 /* called once per presented frame, outside every bucket of its own */
+static uint32_t g_plain[5];                  /* unprofiled fps line: window start, last frame, frames, worst, slow */
+void perf_skip_gap(void)                     /* the frames stopped on purpose (pause): don't count the gap */
+{
+    memset(g_plain, 0, sizeof g_plain);
+    g_fh_last = 0;
+    g_perf_timing = 0;
+}
 void perf_frame(void)
 {
     g_frames++;
-    if (!g_on) return;
+    if (!g_on) {                              /* normal run: one line every 10 s, plus any frame over 500 ms */
+        uint32_t *const w = g_plain;
+        uint32_t t0 = w[0], last = w[1], n = w[2], worst = w[3], slow = w[4];
+        const uint32_t t = sceKernelGetSystemTimeLow();
+        if (!last) { w[0] = w[1] = t; return; }
+        const uint32_t d = t - last; last = t; n++;
+        if (d > worst) worst = d;
+        if (d > 34000u) slow++;
+        if (d > 500000u) de_log("[fps] long frame: %u ms", (unsigned)(d / 1000u));
+        if (t - t0 >= 10000000u) {
+            de_log("[fps] %u.%u fps, %u of %u frames over 34 ms, worst %u ms", (unsigned)(n * 1000000ull / (t - t0)),
+                   (unsigned)(n * 10000000ull / (t - t0) % 10u), (unsigned)slow, (unsigned)n, (unsigned)(worst / 1000u));
+            t0 = last = sceKernelGetSystemTimeLow(); n = worst = slow = 0;
+        }
+        w[0] = t0; w[1] = last; w[2] = n; w[3] = worst; w[4] = slow;
+        return;
+    }
     const uint64_t now = now_us();
     frame_time_note(now);
     if (g_perf_timing) { charge(now);

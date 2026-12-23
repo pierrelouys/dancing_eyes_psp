@@ -9,7 +9,7 @@ INC=$(find "$SDK" -name '*.h' -printf '%h\n' | sort -u | sed 's/^/-I/' | tr '\n'
 rc=0
 for f in "$ROOT"/src/*.c; do
   out=$(gcc -fsyntax-only -Wall -Wextra -Wno-int-to-pointer-cast -Wno-pointer-to-int-cast -Werror=implicit-function-declaration \
-        -D__PSP__ -I"$ROOT/src" $INC -I"$ROOT/third_party/miniz" "$f" 2>&1) || rc=1
+        -D__PSP__ -I"$ROOT/src" $INC -I"$("$ROOT/tools/host/miniz.sh")" "$f" 2>&1) || rc=1
   [[ -n "$out" ]] && { echo "== $(basename "$f")"; echo "$out"; }
 done
 [[ $rc -eq 0 ]] && echo "[syntaxcheck] OK: all src/*.c parse cleanly against the SDK headers"

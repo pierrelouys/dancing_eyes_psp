@@ -4,6 +4,9 @@
 #
 #   tools/psplink/run.sh               build, stage, launch
 #   tools/psplink/run.sh --build-only  build and stage only
+# Env: PROF_PSPLINK=0|1 psp-gprof build (default 1): press L+R to start a capture, L+R again to write it; the report appears in host0:/
+#      PROF_EXITS=0|1   with psp-gprof: track returns, so time goes to the running function and game code shows as prof_game_code (default 0)
+#      LOG_PSPLINK=0|1  all logging in this build (default 0)
 #   PSPDEV=/path/to/pspdev JOBS=4 PSPLINK_PORT=10000 USBHOSTFS_SUDO=auto
 #
 # The game reads danceyes.zip itself (src/rom.c) from the folder it was started from, which is host0:/ under PSPLINK.
@@ -21,6 +24,7 @@ SRC_DIR="$ROOT/src"
 ROM_ZIP="${DE_ROM:-$ROOT/rom/danceyes.zip}"
 APP_PRX="$TARGET.prx"
 APP_ELF="$TARGET.elf"
+PROF="${PROF_PSPLINK:-1}"
 
 say()  { printf '\033[1;34m[psplink]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[warn]\033[0m %s\n' "$*" >&2; }
@@ -63,9 +67,14 @@ fi
 for tool in make psp-gcc psp-config psp-prxgen psp-fixup-imports; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool not found. Check PSPDEV=$PSPDEV and PATH."
 done
+[[ "$PROF" != 1 ]] || command -v psp-gprof >/dev/null 2>&1 || die "psp-gprof not found in PSPDEV/bin."
 
 say "Building $TARGET as a PRX with make (BUILD_PRX=1 is set in the Makefile)"
-make -C "$SRC_DIR" -j"$JOBS" BUILD_PRX=1 "$APP_PRX"
+make -C "$SRC_DIR" -j"$JOBS" BUILD_PRX=1 LOG="${LOG_PSPLINK:-0}" PROF="$PROF" PROF_EXITS="${PROF_EXITS:-0}" "$APP_PRX"
+if [[ "$PROF" == 1 ]]; then
+  CHECK="$(cd "$SRC_DIR" && sh "$ROOT/tools/check_fast_objs.sh")"
+  if grep -q FAIL <<<"$CHECK"; then die "$CHECK"; fi
+fi
 
 BUILT_ELF=""
 for candidate in "$SRC_DIR/$APP_ELF" "$SRC_DIR/$TARGET"; do
@@ -174,10 +183,27 @@ cleanup() {
     kill "$TAIL_PID" 2>/dev/null || true
     wait "$TAIL_PID" 2>/dev/null || true
   fi
+  if [[ -n "${WATCH_PID:-}" ]]; then
+    kill "$WATCH_PID" 2>/dev/null || true
+    wait "$WATCH_PID" 2>/dev/null || true
+  fi
   kill "$HOSTFS_PID" 2>/dev/null || true
   wait "$HOSTFS_PID" 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
+
+# one report per capture; the game renames gmon.out into place, so it is complete when visible
+gprof_report() {
+  [[ -f "$HOST_DIR/gmon.out" ]] || return 0
+  local ts; ts="$(date +%H%M%S)"
+  mv -f "$HOST_DIR/gmon.out" "$HOST_DIR/gmon_$ts.out" || return 0
+  if psp-gprof -b "$HOST_DIR/$APP_ELF" "$HOST_DIR/gmon_$ts.out" > "$HOST_DIR/gprof_$ts.txt"; then
+    say "gprof report: $HOST_DIR/gprof_$ts.txt"
+    head -n 30 "$HOST_DIR/gprof_$ts.txt"
+  else
+    warn "psp-gprof failed on $HOST_DIR/gmon_$ts.out"
+  fi
+}
 STTY_SAVED="$(stty -g 2>/dev/null || true)"
 restore_tty() { [[ -n "${STTY_SAVED:-}" ]] && stty "$STTY_SAVED" 2>/dev/null || stty sane 2>/dev/null || true; }
 
@@ -203,6 +229,7 @@ done
 # PSPLINK shell's working directory, so point it at host0:/ first.
 "$PSPSH" -p "$PORT" -e "cd host0:/" >/dev/null 2>&1 || warn "Could not set the PSPLINK working directory to host0:/."
 
+rm -f "$HOST_DIR/gmon.out" "$HOST_DIR/gmon.tmp"
 say "Loading Dancing Eyes through PSPLINK: host0:/$APP_PRX"
 LOAD_OUTPUT="$("$PSPSH" -p "$PORT" -e "ldstart host0:/$APP_PRX" 2>&1 || true)"
 printf '%s\n' "$LOAD_OUTPUT"
@@ -217,4 +244,10 @@ say "Useful: help | thlist | modlist | exprint | exit (quits and stops usbhostfs
 : > "$HOST_DIR/de_log.txt" 2>/dev/null || true
 tail -n +1 -F "$HOST_DIR/de_log.txt" 2>/dev/null &
 TAIL_PID=$!
+if [[ "$PROF" == 1 ]]; then
+  say "gprof: press L+R in gameplay to start a capture, L+R again to write it."
+  ( while sleep 1; do gprof_report; done ) &
+  WATCH_PID=$!
+fi
 "$PSPSH" -p "$PORT" || true
+[[ "$PROF" != 1 ]] || gprof_report

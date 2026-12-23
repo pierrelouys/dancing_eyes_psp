@@ -94,6 +94,10 @@ int loader_load(void)
     memset(g_map.dev, 0, DEV_BLOCK_SIZE);
     memset(g_map.flash, 0, FLASH_BLOCK_SIZE + DATAROM_RESIDENT_SIZE);
     de_log("[loader] blocks: guest RAM %08x (+%x), window block %08x (win %08x +%x, dev +%x, datarom +%x)", (unsigned)(uintptr_t)g_map.ram, GUEST_RAM_SIZE, (unsigned)(uintptr_t)sceKernelGetBlockHeadAddr(g_block), (unsigned)(uintptr_t)g_map.win, (unsigned)WIN_SIZE, (unsigned)DEV_BLOCK_SIZE, (unsigned)DATAROM_RESIDENT_SIZE);
+    /* The device window is used uncached from here on, by the game and by us: the Media Engine reads and writes the sound mailbox
+     * in the same RAM, and the two CPUs' caches are not coherent. */
+    sceKernelDcacheWritebackInvalidateRange(g_map.dev, DEV_BLOCK_SIZE);
+    g_map.dev = (void *)((uintptr_t)g_map.dev | 0x40000000u);
     trace_region_add("image-window", (uint32_t)(uintptr_t)g_map.win, WIN_SIZE, GUEST_IMAGE_BASE, TRACE_REGION_CODE);
     trace_region_add("guest-ram", (uint32_t)(uintptr_t)g_map.ram, GUEST_RAM_SIZE, 0x80000000u, TRACE_REGION_CODE);
     trace_region_add("dev-1fa0", (uint32_t)(uintptr_t)g_map.dev, GUEST_DEV_WINDOWS * 0x10000u, 0x1fa00000u, 0);

@@ -42,10 +42,13 @@ static uint32_t next_seq(void)
 static void lock(void)   { if (!g_unlocked && g_lock >= 0) { SceUInt to = 300000; sceKernelWaitSema(g_lock, 1, &to); } }
 static void unlock(void) { if (!g_unlocked && g_lock >= 0) sceKernelSignalSema(g_lock, 1); }
 
+int g_log_on = LOG;                                       /* build flag (Makefile), the only switch */
+
 void de_log_init(void)
 {
     g_t0 = sceKernelGetSystemTimeLow();
     g_lock = sceKernelCreateSema("delog", 0, 1, 1, NULL);
+    if (!g_log_on) return;
     g_fd = sceIoOpen("de_log.txt", PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
     if (g_fd < 0) printf("de_log: cannot open de_log.txt (0x%08x); logging to the console only\n", g_fd);
 }
@@ -66,13 +69,14 @@ static void emit_line(uint32_t seq, const char *text)
     lock();
     if (g_fd >= 0) sceIoWrite(g_fd, line, (SceSize)n);
     unlock();
-    fputs(line, stdout);
+    if (g_fd < 0) fputs(line, stdout);        /* echoing every line to the console doubles the USB traffic */
     const uint32_t t = g_tail_pos++ % TAIL_LINES;
     strncpy(g_tail[t], line, TAIL_WIDTH - 1); g_tail[t][TAIL_WIDTH - 1] = 0;
 }
 
 void de_log(const char *fmt, ...)
 {
+    if (!g_log_on) return;
     const int perf_prev = perf_on_game_thread() ? perf_enter(PB_LOG) : -1;
     char text[LINE_MAX];
     va_list ap; va_start(ap, fmt);
@@ -84,6 +88,7 @@ void de_log(const char *fmt, ...)
 
 void de_trace(LogCat cat, const char *fmt, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f)
 {
+    if (!g_log_on) return;
     const int perf_prev = perf_enter(PB_LOG);                 /* de_trace is only called on the game thread */
     const uint32_t n = ++de_log_count[cat];
     const uint32_t seq = next_seq();
@@ -108,6 +113,7 @@ void de_trace(LogCat cat, const char *fmt, uint32_t a, uint32_t b, uint32_t c, u
 
 void de_log_ring_dump(unsigned max_events, const char *why)
 {
+    if (!g_log_on) return;
     const uint32_t pos = g_ring_pos;
     uint32_t have = pos < DE_RING_EVENTS ? pos : DE_RING_EVENTS;
     if (max_events < have) have = max_events;

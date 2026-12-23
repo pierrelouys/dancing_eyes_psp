@@ -3,7 +3,8 @@
 # the interleaved ROM bytes, from the original (deflated) zip and from a zip repacked with stored members.  Needs gcc, python3.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT"; T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-gcc -O1 -g -Wall -Wextra -fsanitize=address,undefined -Isrc -Ithird_party/miniz -o "$T/t" tools/host/databank_test.c src/data_rom.c src/rom.c src/rom_codec.c third_party/miniz/miniz*.c
+MZ="$(tools/host/miniz.sh)"
+gcc -O1 -g -Wall -Wextra -fsanitize=address,undefined -Isrc -I"$MZ" -o "$T/t" tools/host/databank_test.c src/data_rom.c src/rom.c src/rom_codec.c "$MZ"/miniz*.c
 python3 -I - "$ROOT/rom/danceyes.zip" "$T" <<'P'
 import sys, zipfile
 src, t = sys.argv[1:3]; z = zipfile.ZipFile(src)

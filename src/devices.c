@@ -21,6 +21,7 @@
  */
 #include "perf.h"
 #include "input.h"
+#include "hiscore.h"
 #include "devices.h"
 #include "data_rom.h"
 #include "de_log.h"
@@ -122,6 +123,9 @@ static void keycus_write(uint32_t g, int bytes, uint32_t v)
 extern volatile uint32_t g_irq_masked;
 extern uint32_t guest_host_ctx[2];
 extern unsigned guest_call(unsigned entry, unsigned guest_gp, unsigned guest_sp);
+#ifdef DE_PROF_EXITS
+void prof_game_code(void); void __cyg_profile_func_enter(void *fn, void *site); void __cyg_profile_func_exit(void *fn, void *site);
+#endif
 static uint32_t g_istat, g_imask;
 static int      g_in_irq;
 static int      g_vcount_valid;
@@ -139,13 +143,19 @@ void devices_irq_poll(void)
     if (g_in_irq || g_irq_masked) return;
     const unsigned vc = (unsigned)sceDisplayGetVcount();
     if (!g_vcount_valid) { g_vcount_valid = 1; g_vcount_last = vc; }
-    else if (vc != g_vcount_last) { g_vcount_last = vc; g_istat |= 1u; input_vblank(); }          /* vblank; missed ones coalesce, as on hardware */
+    else if (vc != g_vcount_last) { g_vcount_last = vc; g_istat |= 1u; input_vblank(); hiscore_vblank(); }          /* vblank; missed ones coalesce, as on hardware */
     if (!(g_istat & g_imask)) return;
     const GuestMap *m = loader_map();
     const uint32_t save[2] = { guest_host_ctx[0], guest_host_ctx[1] };
     g_in_irq = 1;
     const int perf_prev = perf_enter(PB_IRQ);
+#ifdef DE_PROF_EXITS
+    __cyg_profile_func_enter((void *)prof_game_code, 0);     /* game code called from C: don't charge it to this function */
+#endif
     guest_call(loader_guest_to_host(IRQ_DISPATCHER), m->guest_gp, 0);
+#ifdef DE_PROF_EXITS
+    __cyg_profile_func_exit((void *)prof_game_code, 0);
+#endif
     perf_leave(perf_prev);
     g_in_irq = 0;
     guest_host_ctx[0] = save[0]; guest_host_ctx[1] = save[1];
@@ -175,13 +185,17 @@ void guest_vsync_wait(int target, unsigned shift)
  * pass) never ended: black screen.  Both routines are native C: a counter reads the elapsed time at its hardware rate, minus the value at the
  * last reset, as a 16-bit register.  Rates: counter 0 dot clock (640 wide: 53.693175 MHz / 4), counter 1 hblank (NTSC line rate),
  * counter 2 system clock / 8. */
+static const uint32_t rcnt_hz[3] = { 13423294u, 15734u, 4233600u };
 static uint32_t rcnt_raw(unsigned idx)
 {
-    static const uint32_t hz[3] = { 13423294u, 15734u, 4233600u };
     const uint64_t us = (uint64_t)sceKernelGetSystemTimeWide();
-    return (uint32_t)((us * hz[idx]) / 1000000u);
+    return (uint32_t)((us * rcnt_hz[idx]) / 1000000u);
 }
 static uint32_t g_rcnt_base[3];
+void devices_skip_time(uint32_t us)          /* the game stood still this long: its counters did too */
+{
+    for (unsigned i = 0; i < 3; i++) g_rcnt_base[i] += (uint32_t)(((uint64_t)us * rcnt_hz[i]) / 1000000u);
+}
 uint32_t guest_get_rcnt(uint32_t a0)
 {
     const unsigned idx = a0 & 0xffffu;
@@ -217,6 +231,7 @@ uint32_t guest_reset_rcnt(uint32_t a0)
     return 1;
 }
 
+volatile void *device_shared_ptr(void) { return (volatile void *)(uintptr_t)(g_dev_host + 0x4000u); }
 uint32_t device_shared_read16(uint32_t guest) { return window_read(guest - 0x1fa00000u, 2); }
 void     device_shared_write16(uint32_t guest, uint32_t v) { window_write(guest - 0x1fa00000u, 2, v); }
 

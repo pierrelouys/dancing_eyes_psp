@@ -21,6 +21,9 @@
 #define FRAME_STRIDE 512
 #define FRAME_BYTES  (FRAME_STRIDE * SCREEN_H * 4)
 #define DEPTH_OFFSET (2u * FRAME_BYTES)          /* 16-bit depth buffer, where the third frame buffer used to be */
+#define KEEP_OFFSET  (DEPTH_OFFSET + FRAME_STRIDE * SCREEN_H * 2u)   /* frozen frame under the pause menu */
+#define OVERLAY_OFFSET (KEEP_OFFSET + FRAME_BYTES)                   /* 64 KiB for the menu's own texture */
+_Static_assert(OVERLAY_OFFSET + 0x10000u <= 0x200000u, "VRAM layout");
 #define MODEL_BYTES  (1u << 17)                  /* per game frame index, carved from the top of the vertex pool (survives one present) */
 #define BATCH_BYTES  (POOL_BYTES - 2u * MODEL_BYTES)
 
@@ -36,6 +39,7 @@ static float g_proj[16] __attribute__((aligned(16))), g_view[16] __attribute__((
 static void z_forget(void);
 /* GE state already sent in this list: a draw that needs the same state sends nothing */
 static const void *g_bound_page, *g_bound_clut;
+int gpu_ge_linear = 1;                                     /* texture filter, 1 bilinear / 0 nearest (pause menu) */
 static int g_bound_mode = -1, g_blend_state = -2, g_tex_enabled = -1, g_texfunc_set;           /* blend: -1 off, 0..3 abr */
 static void state_forget(void) { g_bound_page = 0; g_bound_clut = 0; g_bound_mode = -1; g_blend_state = -2; g_tex_enabled = -1; g_texfunc_set = 0; z_forget(); }
 uint32_t gpu_ge_z = 0x7fffu;
@@ -137,11 +141,19 @@ static void bind_texture(const void *page, int mode, const void *clut)
     if (page != g_bound_page || mode != g_bound_mode) {
         sceGuTexMode(mode == 0 ? GU_PSM_T4 : mode == 1 ? GU_PSM_T8 : GU_PSM_5551, 0, 0, 0);
         sceGuTexImage(0, 256, 256, 256, page);
-        sceGuTexScale(128.0f, 128.0f);                       /* vertex u,v are texels: 32768 / 256 */
+        sceGuTexScale(8.0f, 8.0f);                           /* vertex u,v are 1/16 texels: 32768 / (256 * 16) */
         g_bound_page = page; g_bound_mode = mode; changed = 1;
     }
     if (clut && clut != g_bound_clut) { sceGuClutMode(GU_PSM_5551, 0, 0xff, 0); sceGuClutLoad(mode == 0 ? 2 : 32, clut); g_bound_clut = clut; changed = 1; }
-    if (!g_texfunc_set) { sceGuSendCommandi(201, GU_TFX_MODULATE | (GU_TCC_RGBA << 8) | (1 << 16)); g_texfunc_set = 1; }   /* texture * vertex colour * 2: 0x80 is neutral, as on the console */
+    if (!g_texfunc_set) {                                    /* once per list */
+        sceGuSendCommandi(201, GU_TFX_MODULATE | (GU_TCC_RGBA << 8) | (1 << 16));   /* texture * vertex colour * 2: 0x80 is neutral, as on the console */
+        const int f = gpu_ge_linear ? GU_LINEAR : GU_NEAREST;
+        sceGuTexFilter(f, f);
+        /* transparent texels are alpha 0 and black: bilinear blends them into cutout edges, so keep only the mostly opaque pixels.
+         * Vertex alpha is always 0xff, so with nearest sampling the threshold changes nothing. */
+        sceGuAlphaFunc(GU_GREATER, gpu_ge_linear ? 0x7f : 0, 0xff);
+        g_texfunc_set = 1;
+    }
     if (changed) sceGuTexFlush();
 }
 
@@ -246,6 +258,7 @@ GeVertex *gpu_ge_reserve(uint32_t key, int count)
     g_key = key;
     GeVertex *o = (GeVertex *)((uint8_t *)g_pool + g_pool_used) + g_n;
     g_n += count;
+    claim_lines((const uint8_t *)o, (const uint8_t *)(o + count), (const uint8_t *)g_pool + BATCH_BYTES - g_semi_used);   /* semi runs live above the limit */
     perf_count(key & GE_LINE ? PC_LINE : PC_TRIANGLE, key & GE_LINE ? 1 : count / 3);
     return o;
 }
@@ -337,46 +350,87 @@ void gpu_ge_present(void)
     perf_frame();
 }
 
+/* ---- still picture under a menu ---- */
+static void *vram_at(uint32_t off) { return (void *)((uintptr_t)sceGeEdramGetAddr() + off); }
+void *gpu_ge_overlay_vram(void) { return (void *)((uintptr_t)vram_at(OVERLAY_OFFSET) | 0x40000000u); }
+static void frame_copy(uint32_t from, uint32_t to)
+{
+    sceGuCopyImage(GU_PSM_8888, 0, 0, SCREEN_W, SCREEN_H, FRAME_STRIDE, vram_at(from), 0, 0, FRAME_STRIDE, vram_at(to));
+    sceGuTexSync();
+}
+void gpu_ge_overlay_begin(void)
+{
+    sceGuFinish(); sceGuSync(0, 0);                          /* the list present() opened: nothing drawn in it yet */
+    sceGuStart(GU_DIRECT, g_list);
+    frame_copy((uint32_t)(g_draw_slot ^ 1) * FRAME_BYTES, KEEP_OFFSET);
+    sceGuFinish(); sceGuSync(0, 0);
+}
+void gpu_ge_overlay_open(void)
+{
+    sceGuStart(GU_DIRECT, g_list);
+    sceGuDrawBufferList(GU_PSM_8888, (void *)(uintptr_t)((uint32_t)g_draw_slot * FRAME_BYTES), FRAME_STRIDE);
+    frame_copy(KEEP_OFFSET, (uint32_t)g_draw_slot * FRAME_BYTES);
+}
+void gpu_ge_overlay_show(void)
+{
+    sceGuFinish(); sceGuSync(0, 0);
+    sceDisplaySetFrameBuf(vram_at((uint32_t)g_draw_slot * FRAME_BYTES), FRAME_STRIDE, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
+    g_draw_slot ^= 1;
+}
+void gpu_ge_overlay_end(void)
+{
+    gpu_ge_overlay_open(); gpu_ge_overlay_show();            /* menu off the screen ... */
+    sceDisplayWaitVblankStart();
+    sceGuStart(GU_DIRECT, g_list);
+    frame_copy(KEEP_OFFSET, (uint32_t)g_draw_slot * FRAME_BYTES);   /* ... and out of the other buffer: the game may not repaint every pixel */
+    sceGuFinish(); sceGuSync(0, 0);
+    g_flip_vcount = sceDisplayGetVcount();
+    start_list();                                            /* forgets the cached GE state, so the game's draws set theirs again */
+}
+
 /* ---- model runs: {header, vertices...} packed into the model half of the pool ---- */
-typedef struct { uint32_t key, count, pad[2]; } ModelRun;      /* 16 bytes = 1 vertex */
 _Static_assert(sizeof(ModelRun) % sizeof(GeVertex) == 0, "model run header alignment");
+_Static_assert(BATCH_BYTES % 64u == 0 && MODEL_BYTES % 64u == 0, "model space must be whole cache lines");
 static struct { uint32_t used, stamp; } g_model_half[2] = { { 0, ~0u }, { 0, ~0u } };
 static uint32_t g_model_frame;
-static ModelRun *g_run;
-
+ModelRun *gpu_model_run;
+uint8_t *gpu_model_at, *gpu_model_lim;
 static uint8_t *model_region(void) { return (uint8_t *)g_pool + BATCH_BYTES; }
 
 void gpu_ge_model_object(uint32_t frame)
 {
+    if (gpu_model_at) g_model_half[g_model_frame].used = (uint32_t)(gpu_model_at - (model_region() + g_model_frame * MODEL_BYTES));
     g_model_frame = frame & 1u;
     if (g_model_half[g_model_frame].stamp != g_present_no) { g_model_half[g_model_frame].stamp = g_present_no; g_model_half[g_model_frame].used = 0; }
-    g_run = 0;
+    gpu_model_at = model_region() + g_model_frame * MODEL_BYTES + g_model_half[g_model_frame].used;
+    gpu_model_lim = model_region() + (g_model_frame + 1u) * MODEL_BYTES;
+    gpu_model_run = 0;
 }
 
 static void model_draw(ModelRun *run);
 void gpu_ge_model_end(void)
 {
-    if (g_run) { model_draw(g_run); g_run = 0; }
+    if (gpu_model_run) { model_draw(gpu_model_run); gpu_model_run = 0; }
 }
-int gpu_ge_model_polygon(uint32_t key, const GeVertex *v, int n)
+GeVertex *gpu_ge_model_reserve(uint32_t key, int n)
 {
-    if (g_run && g_run->key != key) gpu_ge_model_end();
-    const uint32_t f = g_model_frame, need = (uint32_t)n * sizeof(GeVertex) + (g_run ? 0u : sizeof(ModelRun));
-    if (g_model_half[f].used + need > MODEL_BYTES) {
+    if (gpu_model_run && gpu_model_run->key != key) gpu_ge_model_end();
+    const uint32_t need = (uint32_t)n * sizeof(GeVertex) + (gpu_model_run ? 0u : sizeof(ModelRun));
+    uint8_t *at = gpu_model_at;
+    if (need > (uint32_t)(gpu_model_lim - at)) {
         static int logged;
         if (!logged) { logged = 1; de_log("[ge] model vertex space full (%u bytes per frame): using slot depth", (unsigned)MODEL_BYTES); }
         return 0;
     }
-    uint8_t *at = model_region() + f * MODEL_BYTES + g_model_half[f].used;
-    if (!g_run) {
-        g_run = (ModelRun *)at;
-        g_run->key = key; g_run->count = 0;
+    gpu_model_at = at + need;
+    claim_lines(at, gpu_model_at, gpu_model_lim);
+    if (!gpu_model_run) {
+        gpu_model_run = (ModelRun *)at;
+        gpu_model_run->key = key; gpu_model_run->count = 0;
         at += sizeof(ModelRun);
     }
-    memcpy(at, v, (size_t)n * sizeof(GeVertex));
-    g_run->count += (uint32_t)n;
-    g_model_half[f].used += need;
-    return 1;
+    gpu_model_run->count += (uint32_t)n;
+    return (GeVertex *)at;
 }
 
 static void model_draw(ModelRun *run)

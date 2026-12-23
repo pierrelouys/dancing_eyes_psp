@@ -44,6 +44,7 @@ static inline void perf_site(uint32_t pc) { g_perf_site = pc; }
 typedef struct { uint32_t us, verts, pixels; uint16_t cat, page, clut_x, clut_y; } PerfGeBatch;
 #define PERF_CAT(textured, mode, semi, abr, line)  ((uint16_t)((textured) | ((mode) << 1) | ((semi) << 3) | ((abr) << 4) | ((line) << 6)))
 extern int g_perf_geprobe;
+void perf_skip_gap(void);
 void perf_clut_note(uint32_t entries, uint32_t us);   /* one palette row converted in place: how long it took (every conversion is timed, they are rare) */
 void perf_ge_batch(const PerfGeBatch *b);
 

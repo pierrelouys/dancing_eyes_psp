@@ -8,18 +8,37 @@
 #define C76_TRACE_OP(s, bk, y, b, a0, a1, a2, a3, a4, a5) printf("t%u s%d %02x:%04x op %02d (%02x) %02x %02x %02x %02x %02x %02x\n", c76_time / 64, s, bk, y, (b) & 63, b, a0, a1, a2, a3, a4, a5)
 #endif
 
-const uint8_t *c76_sprog;
-C76Host  c76_host;
-uint16_t c76_time;
-int      c76_pan_law;                                  /* 0 = linear, 1 = table (op 44) */
+typedef struct {
+    C76Common com;
+    uint8_t  ram[0x8000];                              /* 0x4000..0xbfff; mailbox and parameter words live in shared RAM instead */
+    uint8_t  owner[C76_TRACKS];
+    uint8_t  prio[C76_VOICES][C76_TRACKS], prio_ch[C76_VOICES][C76_TRACKS];
+    uint16_t voice_owner[C76_VOICES];                  /* channel address that currently plays on the voice */
+    uint16_t seen[C76_TRACKS];
+    uint16_t rng;
+    uint8_t  flags;                                    /* bit 0 carry, bit 7 negative: last arithmetic op */
+} __attribute__((aligned(64))) TrackState;
 
-static uint8_t  g_ram[0x8000];                         /* 0x4000..0xbfff; mailbox and parameter words live in shared RAM instead */
-static uint8_t  g_owner[C76_TRACKS];
-static uint8_t  g_prio[C76_VOICES][C76_TRACKS], g_prio_ch[C76_VOICES][C76_TRACKS];
-static uint16_t g_voice_owner[C76_VOICES];             /* channel address that currently plays on the voice */
-static uint16_t g_seen[C76_TRACKS];
-static uint16_t g_rng = 0x5555;
-static uint8_t  g_flags;                               /* bit 0 carry, bit 7 negative: last arithmetic op */
+static TrackState g_main_state = { .rng = 0x5555 };
+C76Ptr c76_ptr = { &g_main_state.com, &g_main_state };
+#define TS            ((TrackState *)c76_ptr.track)
+#define g_ram         (TS->ram)
+#define g_owner       (TS->owner)
+#define g_prio        (TS->prio)
+#define g_prio_ch     (TS->prio_ch)
+#define g_voice_owner (TS->voice_owner)
+#define g_seen        (TS->seen)
+#define g_rng         (TS->rng)
+#define g_flags       (TS->flags)
+
+size_t c76_state_bytes(void) { return sizeof(TrackState) + c76_voice_state_bytes(); }
+void c76_state_attach(void *mem)
+{
+    TrackState *t = (TrackState *)mem;
+    t->rng = 0x5555;
+    c76_ptr.com = &t->com; c76_ptr.track = t;
+    c76_voice_attach(t + 1);
+}
 
 #define IS_SHARED(a) ((a) >= 0x4000u && (a) < 0x4500u)
 

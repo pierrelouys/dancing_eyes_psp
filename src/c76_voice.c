@@ -17,8 +17,13 @@ typedef struct {
     uint8_t  l_wave, l_delay, l_speed_t, l_depth_t, l_phase; uint16_t l_speed, l_depth, l_rs, l_rd; int16_t l_out;
     uint8_t  att[4];                                    /* 0 front right, 1 front left, 2 rear right, 3 rear left */
 } Voice;
-static Voice g_v[C76_VOICES];
-static uint16_t g_noise = 0x1234;
+typedef struct { Voice v[C76_VOICES]; uint16_t noise; } __attribute__((aligned(64))) VoiceState;
+static VoiceState g_main_voices = { .noise = 0x1234 };
+static struct { VoiceState *p; } __attribute__((aligned(64))) g_vs = { &g_main_voices };
+#define g_v     (g_vs.p->v)
+#define g_noise (g_vs.p->noise)
+size_t c76_voice_state_bytes(void) { return sizeof(VoiceState); }
+void c76_voice_attach(void *mem) { g_vs.p = (VoiceState *)mem; g_noise = 0x1234; }
 
 void c76_voice_reset(void)
 {

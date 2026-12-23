@@ -12,6 +12,7 @@
 #include "hwtrap.h"
 #include "bios_calls.h"
 #include "devices.h"
+#include "pause.h"
 
 static int g_game_thread = -1;
 
@@ -30,7 +31,7 @@ static int monitor_thread(SceSize args, void *argp)
         const uint8_t post = device_post_code();
         const uint32_t activity = de_log_count[LC_HW] + de_log_count[LC_BIOS] + de_log_count[LC_GPU] + de_log_count[LC_DMA] + hw_repeat_count();
         if (post != last_post) { if (last_post != 0xffffffffu) de_log("[mon] POST code %02x -> %02x", (unsigned)last_post, (unsigned)post); last_post = post; }
-        if (activity == last_activity) quiet_beats++; else quiet_beats = 0;
+        if (activity == last_activity && !g_pause_open) quiet_beats++; else quiet_beats = 0;
         last_activity = activity;
 
         SceKernelThreadInfo ti; memset(&ti, 0, sizeof ti); ti.size = sizeof ti;

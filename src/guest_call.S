@@ -308,6 +308,54 @@ pacing_wait_hook:                              /* entered by j from the patched 
     jr      $t0
     nop
     .end pacing_wait_hook
+/* pause_game_task_hook - jumped to from the patched entry of the GAME task handler (guest 0x8001c204, a0 = task).  Reports the task to
+ * pause.c, runs the two replaced instructions (addiu sp,-112 ; sw s1,100(sp)) and carries on behind them.  t0 is free at a function entry. */
+    .globl pause_game_task_hook
+    .ent pause_game_task_hook
+pause_game_task_hook:
+    lui     $t0, %hi(g_pause_game_task)
+    sw      $a0, %lo(g_pause_game_task)($t0)
+    lui     $t0, %hi(g_game_task_resume)
+    lw      $t0, %lo(g_game_task_resume)($t0)
+    addiu   $sp, $sp, -112
+    jr      $t0
+    sw      $s1, 100($sp)
+    .end pause_game_task_hook
+/* sequence_task_hook - jumped to from the patched entry of the SEQUENCE task handler (guest 0x8005d4d0, a0 = task).  After EXIT GAME it
+ * kills the task's children with the game's own routine and resets it to the attract loop; then runs the two replaced instructions
+ * (addiu sp,-40 ; sw s0,16(sp)) and carries on behind them. */
+    .globl sequence_task_hook
+    .ent sequence_task_hook
+sequence_task_hook:
+    lui     $t0, %hi(g_exit_to_title)
+    lw      $t0, %lo(g_exit_to_title)($t0)
+    nop
+    beqz    $t0, 1f
+    nop
+    addiu   $sp, $sp, -32
+    sw      $ra, 28($sp)
+    sw      $a0, 24($sp)
+    sw      $gp, 20($sp)
+    lui     $t0, %hi(g_kill_children)
+    lw      $t0, %lo(g_kill_children)($t0)
+    nop
+    jalr    $t0
+    nop
+    lw      $a0, 24($sp)
+    lui     $v1, %hi(guest_host_ctx)
+    lw      $gp, %lo(guest_host_ctx)+4($v1)
+    jal     pause_reset_to_title
+    nop
+    lw      $gp, 20($sp)
+    lw      $a0, 24($sp)
+    lw      $ra, 28($sp)
+    addiu   $sp, $sp, 32
+1:  lui     $t0, %hi(g_sequence_task_resume)
+    lw      $t0, %lo(g_sequence_task_resume)($t0)
+    addiu   $sp, $sp, -40
+    jr      $t0
+    sw      $s0, 16($sp)
+    .end sequence_task_hook
     .globl resetrcnt_hook
     .ent resetrcnt_hook
 resetrcnt_hook:
@@ -794,6 +842,41 @@ ops_clear_otag_hook:
     GUEST_HOOK gte_light_color_triples_hook, gte_native_light_color_triples
     GUEST_HOOK gte_light_colors_tinted_hook, gte_native_light_colors_tinted
     GUEST_HOOK gte_box_outside_screen_hook, gte_native_box_outside_screen
+/* view_zoom_hook - jumped to from the girl-viewing zoom test (kernel_traps.c).  Goes on at the game's zoom-in, zoom-out or "no change"
+ * point by g_view_zoom (input.c: <0 Square, >0 Cross, 0 neither).  While the game ignores input it zooms out, as the original does.
+ * Only v0 and at are used (both dead here); a0 = task, as the skipped delay slot set it. */
+    .text
+    .set    push
+    .set    noreorder
+    .set    noat
+    .globl  view_zoom_hook
+    .ent    view_zoom_hook
+view_zoom_hook:
+    HOOK_SAVE_LIVE
+    HOOK_TRACE view_zoom_hook
+    HOOK_RESTORE_LIVE
+    addiu   $sp, $sp, 96
+    lui     $1, %hi(g_view_input_on)
+    lw      $1, %lo(g_view_input_on)($1)
+    or      $4, $16, $0
+    lhu     $2, 0($1)
+    lui     $1, %hi(g_view_zoom_out)
+    beqz    $2, 2f
+    lw      $1, %lo(g_view_zoom_out)($1)
+    lui     $2, %hi(g_view_zoom)
+    lw      $2, %lo(g_view_zoom)($2)
+    nop
+    bgtz    $2, 2f
+    nop
+    lui     $1, %hi(g_view_zoom_in)
+    bltz    $2, 2f
+    lw      $1, %lo(g_view_zoom_in)($1)
+    lui     $1, %hi(g_view_zoom_hold)
+    lw      $1, %lo(g_view_zoom_hold)($1)
+2:  jr      $1
+    nop
+    .end    view_zoom_hook
+    .set    pop
     GUEST_HOOK gte_build_primitives_sorted_hook, gte_native_build_primitives_sorted
     GUEST_HOOK gte_build_primitives_fixed_slot_hook, gte_native_build_primitives_fixed_slot
     .macro GUEST_HOOK_STACK name, target

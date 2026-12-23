@@ -11,6 +11,7 @@
 typedef enum { LC_MAIN, LC_LOADER, LC_ROM, LC_BIOS, LC_HW, LC_DEV, LC_GPU, LC_DMA, LC_GE, LC_GTE, LC_FAULT, LC_MON, LC_COUNT } LogCat;
 #define DE_RING_EVENTS 3072
 
+extern int g_log_on;                                     /* build flag LOG: 1 = all logging on */
 void de_log_init(void);                                  /* truncates de_log.txt, opens it, starts timing */
 void de_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void de_trace(LogCat cat, const char *fmt, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f);

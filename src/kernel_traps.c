@@ -202,6 +202,68 @@ static int notice_skip_install(uint8_t *image, size_t len)
     return 0;
 }
 
+/* the GAME task handler reports itself to the pause menu (pause.c): its first two words -> j pause_game_task_hook ; nop */
+uint32_t g_game_task_resume;
+extern void pause_game_task_hook(void);
+static int game_task_install(uint8_t *image, size_t len)
+{
+    const uint32_t off = 0x8001c204u - 0x80008000u;
+    if (off + 8 > len) return -10;
+    uint32_t *w = (uint32_t *)(image + off);
+    if (w[0] != 0x27bdff90u || w[1] != 0xafb10064u) { de_log("[traps] GAME task handler holds %08x %08x: unexpected", w[0], w[1]); return -10; }
+    w[0] = J_HOST(pause_game_task_hook); w[1] = NOP;
+    g_game_task_resume = (uint32_t)(uintptr_t)(w + 2);
+    de_log("[traps] GAME task handler reports to the pause menu");
+    return 0;
+}
+
+/* EXIT GAME (pause.c): the SEQUENCE task handler's first two words -> j sequence_task_hook ; nop */
+uint32_t g_sequence_task_resume, g_kill_children;
+extern void sequence_task_hook(void);
+static int sequence_task_install(uint8_t *image, size_t len)
+{
+    const uint32_t off = 0x8005d4d0u - 0x80008000u;
+    if (off + 8 > len) return -11;
+    uint32_t *w = (uint32_t *)(image + off);
+    if (w[0] != 0x27bdffd8u || w[1] != 0xafb00010u) { de_log("[traps] SEQUENCE task handler holds %08x %08x: unexpected", w[0], w[1]); return -11; }
+    w[0] = J_HOST(sequence_task_hook); w[1] = NOP;
+    g_sequence_task_resume = (uint32_t)(uintptr_t)(w + 2);
+    g_kill_children = (uint32_t)(uintptr_t)(image + (0x800127c4u - 0x80008000u));
+    return 0;
+}
+
+/* Girl viewing (camera task, distance at task+252, farthest at task+256): the original zooms in while the one button is held and out while it
+ * is not.  Only that choice is replaced (view_zoom_hook, guest_call.S): the game's own zoom-in, zoom-out and limit code still runs.
+ * Found by its instructions (jumps match on opcode only).  Not found: the original controls stay and the game still boots. */
+extern void view_zoom_hook(void);
+uint32_t g_view_zoom_in, g_view_zoom_out, g_view_zoom_hold, g_view_input_on;
+static void view_zoom_install(uint8_t *image, size_t len)
+{
+    static const uint32_t code[28] = {
+        0x32220080u, 0xa6030030u, 0x1040000du, 0x02002025u, 0x8e020104u, 0x00000000u, 0x14400015u,
+        0x00000000u, 0xffffffffu, 0x24050300u, 0x8e0300fcu, 0x00021400u, 0x00021403u, 0x00621823u,
+        0xffffffffu, 0xae0300fcu, 0xffffffffu, 0x24050600u, 0x8e0300fcu, 0x00021400u, 0x00021403u,
+        0x8e040100u, 0x00431021u, 0xae0200fcu, 0x0082102au, 0x10400002u, 0x00000000u, 0xae0400fcu,
+    };
+    uint32_t *w = (uint32_t *)image, *site = NULL, *flag = NULL;
+    unsigned found = 0;
+    for (size_t at = 0; at + 28 <= len / 4; at++) {
+        unsigned i = 0;
+        while (i < 28 && (code[i] != 0xffffffffu ? w[at + i] == code[i] : (w[at + i] >> 27) == 1u /* j or jal */)) i++;
+        if (i == 28) { site = w + at; found++; }
+    }
+    /* the routine's "input allowed" flag, read earlier: lui v0; lhu v0; nop; beqz v0; move s1,zero */
+    for (uint32_t *p = site; found == 1 && !flag && p > w + 3 && p > site - 256; p--)
+        if (p[0] == 0x00008825u && (p[-4] >> 16) == 0x3c02u && (p[-3] >> 16) == 0x9442u) flag = p;
+    if (!flag) { de_log("[traps] view zoom code not found (%u matches): left as the original", found); return; }
+    g_view_input_on  = (flag[-4] << 16) + (uint32_t)(int32_t)(int16_t)flag[-3];
+    g_view_zoom_in   = (uint32_t)(uintptr_t)(site + 4);
+    g_view_zoom_out  = (uint32_t)(uintptr_t)(site + 16);
+    g_view_zoom_hold = (uint32_t)(uintptr_t)(site + 28);
+    site[0] = J_HOST(view_zoom_hook);       /* its delay slot (sh v1,48(s0)) stays */
+    de_log("[traps] view zoom %08x -> native", (unsigned)(0x80008000u + (uint32_t)((uint8_t *)site - image)));
+}
+
 int kernel_traps_install(uint8_t *image, size_t len)
 {
     patches[2].now = J_HOST(critical_enter); patches[4].now = J_HOST(vsync_wait_hook); patches[5].now = J_HOST(critical_exit);
@@ -220,6 +282,11 @@ int kernel_traps_install(uint8_t *image, size_t len)
     if (d) return d;
     const int pc = pacing_install(image, len);
     if (pc) return pc;
+    const int gt = game_task_install(image, len);
+    if (gt) return gt;
+    const int sq = sequence_task_install(image, len);
+    if (sq) return sq;
+    view_zoom_install(image, len);
     const int ns = notice_skip_install(image, len);
     return ns ? ns : native_entries_install(image, len);
 }

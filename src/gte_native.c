@@ -114,6 +114,69 @@ GameMatrix *gte_native_mul_rotation_by_current(const GameMatrix *src, GameMatrix
     return dst;
 }
 
+/* CompMatrix's four MVMVAs in one VFPU block: matrix rows and constants are loaded once.  Same arithmetic as gte_matrix_vector_inl
+ * (k = floor(hi.v / 16) + floor((256 r + lo.v) / 4096)).  r[0..2] come back saturated to int16 (their flags are never read); r[3] comes back
+ * unsaturated, so the caller can still derive MAC and FLAG for the last command. */
+static inline __attribute__((always_inline, no_instrument_function)) void rotate_four(const int32_t in[4][4], int32_t r[4][4])
+{
+    const gte_split_matrix *s = &gte_slot_matrix[GTE_VM_ROTATION];
+    const int32_t *vin = &in[0][0]; int32_t *out = &r[0][0]; int left = 4;
+    __asm__ volatile (
+        ".set push\n"
+        ".set noreorder\n"
+        "lv.q    C400, 0(%3)\n"               /* hi rows */
+        "lv.q    C410, 16(%3)\n"
+        "lv.q    C420, 32(%3)\n"
+        "lv.q    C500, 48(%3)\n"              /* lo rows */
+        "lv.q    C510, 64(%3)\n"
+        "lv.q    C520, 80(%3)\n"
+        "vfim.s  S610, 0.0625\n"
+        "vfim.s  S611, 16.0\n"
+        "vfim.s  S612, 0.000244140625\n"
+        "vfim.s  S613, 256.0\n"
+        "viim.s  S620, 32767\n"
+        "viim.s  S621, 32767\n"
+        "viim.s  S622, 32767\n"
+        "viim.s  S630, -32768\n"
+        "viim.s  S631, -32768\n"
+        "viim.s  S632, -32768\n"
+        "1:\n"
+        "lv.q    C600, 0(%0)\n"
+        "vi2f.q  C600, C600, 0\n"
+        "vdot.t  S700, C400, C600\n"          /* H = hi . v */
+        "vdot.t  S701, C410, C600\n"
+        "vdot.t  S702, C420, C600\n"
+        "vdot.t  S710, C500, C600\n"          /* L = lo . v */
+        "vdot.t  S711, C510, C600\n"
+        "vdot.t  S712, C520, C600\n"
+        "vscl.t  C720, C700, S610\n"
+        "vf2id.t C720, C720, 0\n"
+        "vi2f.t  C720, C720, 0\n"             /* q = floor(H / 16) */
+        "vscl.t  C730, C720, S611\n"
+        "vsub.t  C730, C700, C730\n"          /* r = H - 16 q */
+        "vscl.t  C730, C730, S613\n"
+        "vadd.t  C730, C730, C710\n"
+        "vscl.t  C730, C730, S612\n"
+        "vf2id.t C730, C730, 0\n"
+        "vi2f.t  C730, C730, 0\n"
+        "vadd.t  C720, C720, C730\n"          /* k = floor(P / 4096) */
+        "addiu   %2, %2, -1\n"
+        "beqz    %2, 2f\n"
+        "nop\n"
+        "vmin.t  C720, C720, C620\n"
+        "vmax.t  C720, C720, C630\n"
+        "vf2iz.t C720, C720, 0\n"
+        "sv.q    C720, 0(%1)\n"
+        "addiu   %0, %0, 16\n"
+        "b       1b\n"
+        "addiu   %1, %1, 16\n"
+        "2:\n"
+        "vf2iz.t C720, C720, 0\n"             /* the last one stays unsaturated */
+        "sv.q    C720, 0(%1)\n"
+        ".set pop\n"
+        : "+r"(vin), "+r"(out), "+r"(left) : "r"(s) : "memory");
+}
+
 /* @native gte:80072ef0   CompMatrix(a, b, out): out.rot = a.rot * b.rot, out.trans = a.rot * b.trans(low 16 bits of each) + a.trans.  RT = a.rot afterwards.  Returns out. */
 GameMatrix *gte_native_compose_matrix(const GameMatrix *a, const GameMatrix *b, GameMatrix *out)
 {
@@ -123,14 +186,21 @@ GameMatrix *gte_native_compose_matrix(const GameMatrix *a, const GameMatrix *b, 
     gw(R_CRT0, r0); gw(R_CRT1, r1); gw(R_CRT2, r2); gw(R_CRT3, r3); gw(R_CRT4, r4);
     gte_matrix_sync_inl(GTE_VM_ROTATION, r0, r1, r2, r3, r4);
 
-    int32_t ir[3][3], mac[3], dummy_mac[3]; uint32_t fl;
-    multiply_rotation(b, ir, dummy_mac, &fl);
-
-    /* the translation: the 16-bit halves of b.trans through the same rotation, then a.trans added without saturation */
+    /* the three columns of b.rot, then the translation: the 16-bit halves of b.trans through the same rotation */
     const uint32_t bt0 = (uint32_t)b->trans[0], bt1 = (uint32_t)b->trans[1], bt2 = (uint32_t)b->trans[2];
-    const int32_t tv[3] = { (int16_t)bt0, (int16_t)bt1, (int16_t)bt2 };
-    int32_t tir[3];
-    fl = rotate_vector(tv, mac, tir);
+    int32_t in[4][4] __attribute__((aligned(16))), r[4][4] __attribute__((aligned(16)));
+    for (int c = 0; c < 3; c++) { column(&b->m[0][0], c, in[c]); in[c][3] = 0; }
+    in[3][0] = (int16_t)bt0; in[3][1] = (int16_t)bt1; in[3][2] = (int16_t)bt2; in[3][3] = 0;
+    rotate_four(in, r);
+
+    int32_t ir[3][3], mac[3], tir[3]; uint32_t fl = 0;
+    for (int c = 0; c < 3; c++) { ir[c][0] = r[c][0]; ir[c][1] = r[c][1]; ir[c][2] = r[c][2]; }
+    for (int i = 0; i < 3; i++) {                             /* a.trans is added to the saturated IR, without further saturation */
+        int32_t k = r[3][i];
+        mac[i] = k;
+        if (k > 0x7fff) { fl |= F_IR1 >> i; k = 0x7fff; } else if (k < -0x8000) { fl |= F_IR1 >> i; k = -0x8000; }
+        tir[i] = k;
+    }
 
     store_rotation(out, ir);
     out->trans[0] = tir[0] + at0; out->trans[1] = tir[1] + at1; out->trans[2] = tir[2] + at2;
@@ -465,7 +535,7 @@ int gte_native_box_outside_screen(const uint32_t *v)
 {
     uint32_t sxy[9], zs[9];
     float_setup_load();
-    for (int i = 0; i < 6; i++) float_transform(v + 2 * i, &sxy[i], &zs[i]);
+    float_transform(v + 10, &sxy[5], &zs[5]);                       /* vertex 5: its depth is left in SZ0 */
     projection_setup setup; projection_setup_load(&setup);
     projected_vertex pv; uint32_t group_flags = 0;
     vertex_products_start(v[12], v[13]);
@@ -486,11 +556,16 @@ int gte_native_box_outside_screen(const uint32_t *v)
     gw(R_IR1, (uint32_t)pv.ir[0]); gw(R_IR2, (uint32_t)pv.ir[1]); gw(R_IR3, (uint32_t)pv.ir[2]);
     if (group_flags & 0x7f87e000u) group_flags |= 0x80000000u;
     gw(R_CFLAG, group_flags);
+    /* Vertex 0 takes no part in the test.  Vertices 5..8 are done; 1..4 are only transformed while the box can still be outside. */
     int all_left = 1, all_right = 1, all_above = 1, all_below = 1;
-    for (int i = 1; i < 9; i++) {
-        const int32_t x = (int16_t)sxy[i], y = (int32_t)sxy[i] >> 16;
-        all_left &= x < 0; all_right &= x >= 640; all_above &= y < 0; all_below &= y >= 240;
+#define BOX_TEST(i) do { const int32_t x = (int16_t)sxy[i], y = (int32_t)sxy[i] >> 16; \
+        all_left &= x < 0; all_right &= x >= 640; all_above &= y < 0; all_below &= y >= 240; } while (0)
+    for (int i = 5; i < 9; i++) BOX_TEST(i);
+    if (all_left | all_right | all_above | all_below) {
+        float_setup_load();                                           /* the tail's pipeline used the VFPU since */
+        for (int i = 1; i < 5 && (all_left | all_right | all_above | all_below); i++) { float_transform(v + 2 * i, &sxy[i], &zs[i]); BOX_TEST(i); }
     }
+#undef BOX_TEST
     return all_left | all_right | all_above | all_below;
 }
 
@@ -527,22 +602,12 @@ static void report_bad_packet_body(const int kind, const uint32_t index, const u
            (unsigned)w[0], (unsigned)w[1], (unsigned)w[2], (unsigned)w[3], (unsigned)w[4], (unsigned)w[5], (unsigned)w[6], (unsigned)w[7], (unsigned)w[8], (unsigned)w[9], (unsigned)w[10], (unsigned)w[11]);
 }
 /* one opaque polygon as GE vertices; colour and u,v come from its packet body.  0 = not drawn this way (semi-transparent or texture window) */
-static inline __attribute__((always_inline)) uint32_t emit_model_polygon(const uint32_t *body, const uint32_t *src, const uint32_t idx[4], const int corners, const uint32_t stride)
+static inline __attribute__((always_inline)) uint32_t emit_model_polygon(const uint32_t *body, const uint32_t xy[4], const uint32_t z, const int corners, const uint32_t stride, const int window)
 {
     const uint32_t cmd = body[0] >> 24;
-    if ((cmd & 2u) || gpu_texture_window_active()) return 0;
+    if ((cmd & 2u) || window) return 0;
     const uint32_t tex = (cmd >> 2) & 1u, gouraud = (cmd >> 4) & 1u, raw = cmd & 1u;
     const uint32_t flat = 0xff000000u | ((tex && raw) ? 0x808080u : (body[0] & 0xffffffu));
-    GeVertex t[6];
-    const uint32_t *p = body + 1;                                     /* [xy][uv] per vertex, colour before xy when gouraud */
-    for (int i = 0; i < corners; i++, p += stride) {
-        GeVertex *d = &t[i < 3 ? i : 5];
-        d->color = (gouraud && i && !(tex && raw)) ? 0xff000000u | (p[-1] & 0xffffffu) : flat;
-        d->uv = tex ? (p[1] & 0xffu) | ((p[1] & 0xff00u) << 8) : 0;
-        d->xy = src[2 * idx[i]];
-        d->z = src[2 * idx[i] + 1] & 0xffffu;
-    }
-    if (corners == 4) { t[3] = t[1]; t[4] = t[2]; }
     uint32_t key = 0;
     if (tex) {
         const uint32_t tp = body[2 + stride] >> 16;
@@ -550,7 +615,19 @@ static inline __attribute__((always_inline)) uint32_t emit_model_polygon(const u
         key = GE_TEXTURED | mode << GE_MODE_SHIFT | (tp & 15u) << GE_PX_SHIFT | (((tp >> 4) & 1u) | (((tp >> 11) & 1u) << 1)) << GE_PY_SHIFT;
         if (mode != 2u) key |= (body[2] >> 16) << GE_CLUT_SHIFT;
     }
-    return gpu_ge_model_polygon(key, t, corners == 4 ? 6 : 3);
+    GeVertex *const t = gpu_model_take(key, corners == 4 ? 6 : 3);
+    if (!t) return 0;
+    const uint32_t *p = body + 1;                                     /* [xy][uv] per vertex, colour before xy when gouraud */
+    for (int i = 0; i < corners; i++, p += stride) {
+        GeVertex *d = &t[i < 3 ? i : 5];
+        d->color = (gouraud && i && !(tex && raw)) ? 0xff000000u | (p[-1] & 0xffffffu) : flat;
+        d->uv = tex ? (p[1] & 0xffu) | ((p[1] & 0xff00u) << 8) : 0;
+        d->xy = xy[i];
+        d->z = z;
+    }
+    if (tex) gpu_uv_fit(t, corners);
+    if (corners == 4) { t[3] = t[1]; t[4] = t[2]; }
+    return 1;
 }
 
 /* mode 0: depth-sorted (slot from the vertex depths + `slot_arg`, clamped to the table); mode 1: every primitive goes to the fixed slot slot_arg << 2 */
@@ -563,6 +640,7 @@ static inline __attribute__((always_inline)) void build_model_primitives(const u
     const uint32_t *record = (const uint32_t *)(model + 124);
     if (fixed_slot) slot_arg <<= 2;
     gpu_ge_model_object(frame);
+    const int window = gpu_texture_window_active();               /* set by GP0 E2 only: cannot change while one object is built */
     int have_nclip = 0; uint32_t last_a = 0, last_b = 0, last_c = 0; int32_t last_area = 0;
 
     for (int k = 0; k < 8; k++) {
@@ -613,12 +691,9 @@ static inline __attribute__((always_inline)) void build_model_primitives(const u
                     at = slot_arg;
                 }
                 if (ok) {
-                    uint32_t idx[4] = { i0 >> 2, i1 >> 2, i2 >> 2, i3 >> 2 };
-                    uint32_t screen[8];
+                    const uint32_t xy[4] = { s0, s1, s2, s3 };
                     const uint32_t z = gpu_z_from_slot(at >> 2);                /* one depth per polygon: the slot it would have been linked into */
-                    screen[0] = s0; screen[2] = s1; screen[4] = s2; screen[6] = s3;
-                    for (int c = 0; c < kind->corners; c++) { screen[2 * c + 1] = z; idx[c] = (uint32_t)c; }
-                    if (emit_model_polygon((const uint32_t *)(prim + 4), screen, idx, kind->corners, st)) ok = 0;
+                    if (emit_model_polygon((const uint32_t *)(prim + 4), xy, z, kind->corners, st, window)) { gpu_slot_take(at >> 2); ok = 0; }
                 }
                 if (ok) gpu_link(ot_base + at, (const uint32_t *)prim);
             }
