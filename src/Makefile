@@ -50,12 +50,22 @@ EXTRA_TARGETS = EBOOT.PBP
 PSP_EBOOT_TITLE = Dancing Eyes PSP
 # XMB icon, 144x80 PNG
 PSP_EBOOT_ICON = ICON0.PNG
+PSP_EBOOT_PIC1 = PIC1.PNG
 PSPSDK = $(shell psp-config --pspsdk-path)
 include $(PSPSDK)/lib/build.mak
+
+# make FPS=1: frame-rate counter only (perf.c), written to fps.txt
+FPS ?= 0
+perf.o: CFLAGS += -DFPS=$(FPS)
+perf.o: .fpsflags
+.fpsflags: FORCEFPS
+	@echo '$(FPS)' | cmp -s - $@ || echo '$(FPS)' > $@
+FORCEFPS:
+EXTRA_CLEAN += .fpsflags
 # the game has no networking.  Recipes expand LIBS when they run, so filtering after the include works
 LIBS := $(filter-out -lpspnet -lpspnet_apctl,$(LIBS))
 # repack when the icon changes (must stay below the include so it is not the default goal)
-EBOOT.PBP: $(PSP_EBOOT_ICON)
+EBOOT.PBP: $(PSP_EBOOT_ICON) $(PSP_EBOOT_PIC1)
 
 # ---- kernel bridge: dekernel.prx is built here, embedded in the EBOOT (xxd -i) and extracted + loaded at run time (kernel_bridge.c) ----
 # Same scheme as Links' kirkrng.prx.  The game itself stays a user-mode module.
@@ -135,3 +145,6 @@ $(ME_OUT)/embedded.o: $(ME_OUT)/embedded.c
 	psp-gcc -Os -G0 -c $< -o $@
 $(ME_OUT)/kcall.o: $(ME_OUT)/kcall.S
 	psp-gcc -I$(PSPSDK)/include -I$(PSPSDK)/lib -c $< -o $@
+
+# under PSPLINK host0:/ is this folder: the game reads the ROM zip from here
+$(shell [ -f danceyes.zip ] || cp ../rom/danceyes.zip . 2>/dev/null)

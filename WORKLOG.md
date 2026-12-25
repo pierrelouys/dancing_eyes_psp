@@ -344,3 +344,31 @@
 ## 2026-12-23 high score table address (not compiled for PSP, not run)
 - Cause of nothing being saved: hiscore.c used 0x802b57a0, from disasm/game_80008000.asm. The port runs the JP program: table is 0x802b5350
   (disasm/jp, init 0x800609ac). de_log showed 0x802b57a0 all zeros for a whole session.
+- 2026-12-24: frame buffers, display and pause frozen frame 8888 -> 5551 (eDRAM use 1968 -> 1152 KiB). No GE dithering. NOT compiled, NOT run.
+- 2026-12-24: reverted the +6 dB limiter (snd_engine.c): unity gain with hard clamp again. NOT compiled, NOT run.
+- 2026-12-24: EBOOT background src/PIC1.PNG (480x272). NOT built.
+
+## 2026-12-24 2D elements at whole-number scale (not compiled, not run)
+- gme_exec.c flags sprites and axis-aligned textured quads (GE_HUD); gpu_ge.c draws them 1/2 x 1 (640 wide), with the pause menu's filter, about their
+  on-screen centres. Groups over 320x160 game pixels stay stretched.
+- To check on hardware: score, credit, START, GO, small text columns, seams between tiles, anything that should not have shrunk.
+
+## 2026-12-25 stray polygons while the camera moves (not compiled, not run)
+- gme_exec.c gme_project: screen x/y sum in 64 bits, then clamped (was wrapping in 32 bits). Not confirmed as the cause of the reported flashes.
+
+## 2026-12-25 wide messages at whole-number scale (not compiled, not run)
+- gpu_ge.c: groups up to 48 game pixels high may be 480 wide (was 320 for all), so the MESSAGESET banners (up to 416 x 32) are no longer stretched.
+- HUD score size unchanged: its quads are not identified yet.
+
+## 2026-12-25 PANEL stretched while STAGE CLEAR shows (not compiled, not run)
+- gpu_ge.c hud_layout: touching quads of the same texture/palette group first; different groups merge only if the result is still scalable.
+
+## 2026-12-25 UI chosen by palette, score 2x (not compiled, not run)
+- Replaces the size rules above, which split the title art and stretched labels.  gpu.h gpu_ui_family: 4bpp, palette x 640, rows 200..253
+  except 247 (namco).  Read from the TIMs in the flash ROM and the game's message tables (0x800809f0, 0x80080a54).
+- No size limit.  Quads group only within one family.  Score (digits, rule, SCORE label at the top right) drawn at 1.5 times the size (was 2x: too big).
+- Sprites that are not UI get the half-texel inset in gme_exec.c.
+
+## 2026-12-25 occasional noise in sound effects (not compiled for PSP, not run)
+- Host render of every command: several exceed full scale on their own (0x030 peak 64204, 0x03d, 0x02c, 0x079), more when they overlap.
+- snd_engine.c: hard clamp -> unity-gain peak limiter (instant attack, ~0.1 s release).  Wave cache checked against the ROM: no mismatch.

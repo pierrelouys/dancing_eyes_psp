@@ -119,7 +119,7 @@ static void polygon(const uint32_t *w, const uint32_t xy[4], uint32_t key, uint3
             v0 = v[i] < v0 ? v[i] : v0; v1 = v[i] > v1 ? v[i] : v1;
         }
         int ul = 0, vl = 0, uh = 0x7fff, vh = 0x7fff;
-        if (env & GME_ENV_LINEAR) {
+        if ((env & GME_ENV_LINEAR) && !(key & GE_HUD)) {
             ul = u0 * 16 + 8; uh = u1 * 16 + (((u1 - u0) & 1) ? 8 : -8); if (uh < ul) uh = ul;
             vl = v0 * 16 + 8; vh = v1 * 16 + (((v1 - v0) & 1) ? 8 : -8); if (vh < vl) vh = vl;
         }
@@ -145,6 +145,15 @@ static void quad_rect(uint32_t key, uint32_t l, uint32_t r, uint32_t t, uint32_t
     o[2] = o[4] = (GeVertex){ ul | vb, color, l | b, z }; o[5] = (GeVertex){ ur | vb, color, r | b, z };
 }
 
+/* a UI or message quad (gpu_ui_family), textured, flat or raw, axis-aligned */
+static inline uint32_t hud_flag(uint32_t cmd, uint32_t key, const uint32_t xy[4])
+{
+    if (!gpu_ui_family(key) || (cmd & 0x0cu) != 0x0cu || ((cmd & 0x10u) && !(cmd & 1u))) return 0;
+    const int flat_edges = (xy[0] >> 16) == (xy[1] >> 16) && (xy[2] >> 16) == (xy[3] >> 16);
+    const int upright = (uint16_t)xy[0] == (uint16_t)xy[2] && (uint16_t)xy[1] == (uint16_t)xy[3];
+    return flat_edges && upright ? GE_HUD : 0u;
+}
+
 /* ---- model: transform, fade, polygon build ------------------------------------------------------------------------------------------ */
 static inline int32_t clampi(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
 
@@ -167,8 +176,9 @@ void gme_project(const GmeMatrix *m, const uint32_t *v, uint32_t *sxy, uint32_t 
         n = q + ((r * 2u) >= sz);
         if (n > 0x1ffffu) n = 0x1ffffu;
     }
-    const int32_t px = clampi((int32_t)((uint32_t)n * (uint32_t)ir1 + (uint32_t)m->ofx) >> 16, -0x400, 0x3ff);
-    const int32_t py = clampi((int32_t)((uint32_t)n * (uint32_t)ir2 + (uint32_t)m->ofy) >> 16, -0x400, 0x3ff);
+    /* the sum in 64 bits: n * ir passes 2^31 for a vertex far to one side, and wrapping would put it on the opposite screen edge */
+    const int32_t px = clampi((int32_t)(((int64_t)(int32_t)n * ir1 + m->ofx) >> 16), -0x400, 0x3ff);
+    const int32_t py = clampi((int32_t)(((int64_t)(int32_t)n * ir2 + m->ofy) >> 16), -0x400, 0x3ff);
     *sxy = ((uint32_t)py << 16) | ((uint32_t)px & 0xffffu);
     *z = sz;
 }
@@ -299,13 +309,18 @@ void gme_exec(const GmeCmd *c, void (*feed)(void))
         const uint32_t cmd = w[0] >> 24, stride = 1u + ((cmd >> 2) & 1u) + ((cmd >> 4) & 1u), corners = (cmd & 8u) ? 4u : 3u;
         uint32_t xy[4] = { 0, 0, 0, 0 };
         for (uint32_t i = 0; i < corners; i++) xy[i] = pack_xy(w[1 + i * stride]);
-        polygon(w, xy, c->key, c->env, P.z);
+        polygon(w, xy, c->key | hud_flag(cmd, c->key, xy), c->env, P.z);
         break; }
     case GME_RECT: {                        /* w: x, y, u, v, width, height, colour */
         const int x = (int)w[0], y = (int)w[1], u = (int)w[2], v = (int)w[3], rw = (int)w[4], rh = (int)w[5];
-        const int e = (c->env & GME_ENV_LINEAR) ? 8 : 0;
-        quad_rect(c->key, (uint16_t)x, (uint16_t)(x + rw), (uint32_t)(uint16_t)y << 16, (uint32_t)(uint16_t)(y + rh) << 16,
-                  (uint32_t)(u * 16 + e), (uint32_t)((u + rw) * 16 - e), (uint32_t)(v * 16 + e) << 16, (uint32_t)((v + rh) * 16 - e) << 16, w[6], P.z);
+        const int ui = gpu_ui_family(c->key) != 0;
+        int ul = u * 16, uh = (u + rw) * 16, vl = v * 16, vh = (v + rh) * 16;
+        if (!ui && (c->env & GME_ENV_LINEAR)) {                /* stretched art: half-texel inset against seams */
+            if (rw > 0) { ul += 8; if (!(rw & 1)) uh -= 8; }
+            if (rh > 0) { vl += 8; if (!(rh & 1)) vh -= 8; }
+        }
+        quad_rect(c->key | (ui ? GE_HUD : 0u), (uint16_t)x, (uint16_t)(x + rw), (uint32_t)(uint16_t)y << 16, (uint32_t)(uint16_t)(y + rh) << 16,
+                  (uint32_t)ul, (uint32_t)uh, (uint32_t)vl << 16, (uint32_t)vh << 16, w[6], P.z);
         break; }
     case GME_LINE: {                        /* w: rgb0, xy0, rgb1, xy1 */
         GeVertex *o = out_take(c->key, 2);

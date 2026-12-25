@@ -190,6 +190,35 @@ void perf_leave_timed(int previous)
     charge(now_us()); g_cur = previous;
 }
 
+/* make FPS=1: the only measurement, identical in both builds compared.  One line per 600 presented frames to fps.txt. */
+#if FPS
+#include <pspiofilemgr.h>
+static void fps_frame(void)
+{
+    static uint32_t start, last, n, worst, slow, window;
+    static uint64_t total_us;
+    static SceUID fd = -1;                       /* stays open: reopening to append can fail on host0: */
+    const uint32_t t = sceKernelGetSystemTimeLow();
+    if (!last) { start = last = t; return; }
+    const uint32_t d = t - last;
+    last = t; n++;
+    if (d > worst) worst = d;
+    if (d > 34000u) slow++;
+    if (n < 600u) return;
+    const uint32_t us = t - start;
+    total_us += us; window++;
+    const unsigned fps = (unsigned)(60000000000ull / us);                                 /* hundredths */
+    const unsigned avg = (unsigned)((uint64_t)window * 60000000000ull / total_us);
+    char line[128];
+    const int len = snprintf(line, sizeof line, "window %u: %u.%02u fps (average %u.%02u), %u of 600 frames over 34 ms, worst %u ms\n",
+                             (unsigned)window, fps / 100u, fps % 100u, avg / 100u, avg % 100u, (unsigned)slow, (unsigned)(worst / 1000u));
+    if (fd < 0) fd = sceIoOpen("fps.txt", PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+    if (fd >= 0) sceIoWrite(fd, line, (SceSize)len);
+    n = worst = slow = 0;
+    start = last = sceKernelGetSystemTimeLow();                                           /* the write itself is not counted */
+}
+#endif
+
 /* called once per presented frame, outside every bucket of its own */
 static uint32_t g_plain[5];                  /* unprofiled fps line: window start, last frame, frames, worst, slow */
 void perf_skip_gap(void)                     /* the frames stopped on purpose (pause): don't count the gap */
@@ -200,6 +229,9 @@ void perf_skip_gap(void)                     /* the frames stopped on purpose (p
 }
 void perf_frame(void)
 {
+#if FPS
+    fps_frame();
+#endif
     g_frames++;
     if (!g_on) {                              /* normal run: one line every 10 s, plus any frame over 500 ms */
         uint32_t *const w = g_plain;

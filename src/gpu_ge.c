@@ -21,8 +21,8 @@
 #define POOL_BYTES   ((GME_VERTS + GME_SEMI_VERTS) * sizeof(GeVertex))
 #define LIST_WORDS   65536
 #define FRAME_STRIDE 512
-#define FRAME_BYTES  (FRAME_STRIDE * SCREEN_H * 4)
-#define DEPTH_OFFSET (2u * FRAME_BYTES)          /* 16-bit depth buffer, where the third frame buffer used to be */
+#define FRAME_BYTES  (FRAME_STRIDE * SCREEN_H * 2)          /* 5551: the console frame buffer is 15-bit too */
+#define DEPTH_OFFSET (2u * FRAME_BYTES)          /* 16-bit depth buffer, after the two frame buffers */
 #define KEEP_OFFSET  (DEPTH_OFFSET + FRAME_STRIDE * SCREEN_H * 2u)   /* frozen frame under the pause menu */
 #define OVERLAY_OFFSET (KEEP_OFFSET + FRAME_BYTES)                   /* 64 KiB for the menu's own texture */
 _Static_assert(OVERLAY_OFFSET + 0x10000u <= 0x200000u, "VRAM layout");
@@ -63,12 +63,12 @@ static void depth_state(int s)
     g_z_state = s;
 }
 static void z_forget(void) { g_z_state = -1; }
-static int g_draw_slot;                                    /* frame buffer (0..2, FRAME_BYTES apart in VRAM) the GE draws into */
+static int g_draw_slot;                                    /* frame buffer (0..1, FRAME_BYTES apart in VRAM) the GE draws into */
 static int g_frame_open;                                   /* depth cleared for this list */
 static volatile unsigned g_flip_vcount;
 static unsigned g_present_no;
 static uint32_t g_bg, g_bg_stamp = ~0u;
-static void start_list(void) { sceGuStart(GU_SEND, g_list); g_view_dirty = 1; state_forget(); sceGuDrawBufferList(GU_PSM_8888, (void *)(uintptr_t)(g_draw_slot * FRAME_BYTES), FRAME_STRIDE); }
+static void start_list(void) { sceGuStart(GU_SEND, g_list); g_view_dirty = 1; state_forget(); sceGuDrawBufferList(GU_PSM_5551, (void *)(uintptr_t)(g_draw_slot * FRAME_BYTES), FRAME_STRIDE); }
 
 /* Show the finished frame.  Runs from the GE finish interrupt, or from ge_wait() if that got there first. */
 static __attribute__((no_instrument_function)) void flip_if_pending(void)
@@ -76,7 +76,7 @@ static __attribute__((no_instrument_function)) void flip_if_pending(void)
     const int intr = sceKernelCpuSuspendIntr();
     if (g_flip_pending) {
         g_flip_pending = 0;
-        sceDisplaySetFrameBuf(g_flip_addr, FRAME_STRIDE, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
+        sceDisplaySetFrameBuf(g_flip_addr, FRAME_STRIDE, PSP_DISPLAY_PIXEL_FORMAT_5551, PSP_DISPLAY_SETBUF_NEXTFRAME);
         g_flip_vcount = sceDisplayGetVcount();
     }
     sceKernelCpuResumeIntr(intr);
@@ -123,10 +123,10 @@ int gpu_ge_init(void)
     gme_init(g_pool);
     gme_begin(GME_NEWFRAME); gme_submit();
     memset(g_model, 0, sizeof g_model); g_model[0] = g_model[5] = g_model[10] = g_model[15] = 1.0f;
-    sceGuInit();                                                              /* GE bring-up: 480x272 ABGR8888 double buffer in VRAM, no depth */
+    sceGuInit();                                                              /* GE bring-up: 480x272 ABGR5551 double buffer in VRAM, no depth */
     sceGuSetCallback(GU_CALLBACK_FINISH, ge_finished);
     sceGuStart(GU_DIRECT, g_list);
-    sceGuDrawBuffer(GU_PSM_8888, (void *)0, FRAME_STRIDE);
+    sceGuDrawBuffer(GU_PSM_5551, (void *)0, FRAME_STRIDE);
     sceGuDispBuffer(SCREEN_W, SCREEN_H, (void *)FRAME_BYTES, FRAME_STRIDE);
     sceGuOffset(2048 - SCREEN_W / 2, 2048 - SCREEN_H / 2);
     sceGuViewport(2048, 2048, SCREEN_W, SCREEN_H);
@@ -143,7 +143,7 @@ int gpu_ge_init(void)
     sceGuTexFilter(GU_NEAREST, GU_NEAREST); sceGuTexWrap(GU_REPEAT, GU_REPEAT); sceGuTexOffset(0.0f, 0.0f);
     sceGuAlphaFunc(GU_GREATER, 0, 0xff);
     sceGuSetMatrix(GU_MODEL, (const ScePspFMatrix4 *)g_model);
-    de_log("[ge] GE up: 480x272 ABGR8888, frame stride %u, display buffer at VRAM +%x", FRAME_STRIDE, (unsigned)FRAME_BYTES);
+    de_log("[ge] GE up: 480x272 ABGR5551, frame stride %u, display buffer at VRAM +%x", FRAME_STRIDE, (unsigned)FRAME_BYTES);
     return 0;
 }
 
@@ -277,6 +277,161 @@ static void draw_run(const GmeRun *run, const GeVertex *v, int semi)
     if (g_perf_geprobe) probe_batch(key, (const GeVertex *)((uintptr_t)v | 0x40000000u), n);
 }
 
+/* ---- UI and messages at whole-number scale ----------------------------------------------------------------------------------------
+ * A 640x240 picture stretched to 480x272 (x 0.75, y 1.133) drops and doubles texels unevenly.  GE_HUD quads (UI and messages only, see
+ * gpu_ui_family) are instead drawn every second column's width, every row (640 wide), with the menu's filter (bilinear averages each
+ * column pair), about the centre they would have had: nothing moves.  Touching quads of one family (glyphs, the two halves of a banner,
+ * STAGE and its number) scale about one shared centre.  The score at the top right is drawn at 1.5 times that size, from a fixed corner.
+ * These runs wait for present(), when whole groups are known; the depth test keeps the opaque ones layered. */
+#define HUD_QUADS  768
+#define HUD_GAP_X  16
+#define HUD_GAP_Y  2
+/* game screen coordinates: digits 489..633 x 8..19, rule under them, SCORE label 507..635 x 22..33 */
+#define SCORE_MIN_X 480
+#define SCORE_MAX_Y 36
+#define SCORE_RIGHT 635
+#define SCORE_TOP   8
+typedef struct { int16_t x0, y0, x1, y1; } HudBox;
+static HudBox g_hud_box[HUD_QUADS];                        /* per quad, then per group at its root */
+static uint16_t g_hud_parent[HUD_QUADS];
+static uint8_t g_hud_family[HUD_QUADS];                    /* 0: the score, not grouped */
+static int g_hud_run_family;                               /* set by hud_walk for the quads it is passing */
+static int g_hud_ox, g_hud_oy, g_hud_divx, g_hud_divy;
+
+static int hud_root(int i)
+{
+    while (g_hud_parent[i] != i) i = g_hud_parent[i] = g_hud_parent[g_hud_parent[i]];
+    return i;
+}
+static HudBox hud_quad_box(const GeVertex *v)
+{
+    HudBox b = { 32767, 32767, -32768, -32768 };
+    for (int i = 0; i < 6; i++) {
+        const int16_t x = (int16_t)v[i].xy, y = (int16_t)(v[i].xy >> 16);
+        if (x < b.x0) b.x0 = x;
+        if (x > b.x1) b.x1 = x;
+        if (y < b.y0) b.y0 = y;
+        if (y > b.y1) b.y1 = y;
+    }
+    return b;
+}
+static int hud_touch(const HudBox *a, const HudBox *b)
+{ return a->x0 <= b->x1 + HUD_GAP_X && b->x0 <= a->x1 + HUD_GAP_X && a->y0 <= b->y1 + HUD_GAP_Y && b->y0 <= a->y1 + HUD_GAP_Y; }
+
+/* every GE_HUD quad of this frame, opaque then semi-transparent; returns how many there are */
+static int hud_walk(void (*fn)(GeVertex *, int))
+{
+    GmeShared *const s = GME_SH;
+    GeVertex *const pool = (GeVertex *)((uintptr_t)g_pool | 0x40000000u);      /* uncached: the ME wrote these */
+    int q = 0;
+    for (int semi = 0; semi < 2; semi++) {
+        const uint32_t n = semi ? s->nsruns : s->nruns;
+        for (uint32_t i = 0; i < n; i++) {
+            const GmeRun r = semi ? s->sruns[i] : s->runs[i];
+            if (!(r.key & GE_HUD)) continue;
+            GeVertex *const v = pool + (semi ? GME_VERTS : 0u) + r.first;
+            g_hud_run_family = gpu_ui_family(r.key);
+            for (uint32_t k = 0; k + 6u <= r.count; k += 6u) fn(v + k, q++);
+        }
+    }
+    return q;
+}
+static int hud_is_score(const HudBox *b, int family)
+{ return family == 201 && b->x0 + g_hud_ox >= SCORE_MIN_X && b->y1 + g_hud_oy <= SCORE_MAX_Y; }
+static void hud_collect(GeVertex *v, int q)
+{
+    if (q >= HUD_QUADS) return;
+    const HudBox b = hud_quad_box(v);
+    g_hud_box[q] = b;
+    g_hud_family[q] = hud_is_score(&b, g_hud_run_family) ? 0 : (uint8_t)g_hud_run_family;
+    g_hud_parent[q] = (uint16_t)q;
+}
+
+/* HUD quads come without the bilinear half-texel inset (exact at 2:1 and 1:1); one that stays stretched needs it back against seams */
+static void hud_inset(GeVertex *v)
+{
+    for (int shift = 0; shift <= 16; shift += 16) {
+        uint32_t lo = 0xffffu, hi = 0;
+        for (int i = 0; i < 6; i++) {
+            const uint32_t t = (v[i].uv >> shift) & 0xffffu;
+            if (t < lo) lo = t;
+            if (t > hi) hi = t;
+        }
+        if (hi - lo < 16u) continue;
+        const int far_edge = !(((hi - lo) >> 4) & 1u);         /* odd span: the far edge already names the last texel */
+        for (int i = 0; i < 6; i++) {
+            const uint32_t t = (v[i].uv >> shift) & 0xffffu;
+            if (t == lo) v[i].uv += 8u << shift;
+            else if (t == hi && far_edge) v[i].uv -= 8u << shift;
+        }
+    }
+}
+/* rewrite one quad from draw-offset game coordinates to PSP pixels */
+static void hud_place(GeVertex *v, int q)
+{
+    const int keep = q >= HUD_QUADS;                           /* no room to group it: stretched */
+    const int score = !keep && !g_hud_family[q];
+    HudBox b = { 0, 0, 0, 0 };
+    int left = 0, top = 0, num = 1, den = 1;
+    if (keep) {
+        if (gpu_ge_linear) hud_inset(v);
+    } else if (score) {                                        /* one fixed mapping: digits, rule and label stay aligned */
+        num = 3; den = 2;                                      /* not a whole number: needs the inset against bleeding */
+        if (gpu_ge_linear) hud_inset(v);
+        b.x0 = (int16_t)(SCORE_RIGHT - g_hud_ox); b.y0 = (int16_t)(SCORE_TOP - g_hud_oy);
+        left = SCORE_RIGHT * 480 / R.w; top = SCORE_TOP * 272 / R.h;
+    } else {                                                   /* group's top left on the PSP: its centre stays where the stretch puts it */
+        b = g_hud_box[hud_root(q)];
+        left = ((b.x0 + b.x1 + 2 * g_hud_ox) * 480 / R.w - (b.x1 - b.x0) / g_hud_divx) / 2;
+        top  = ((b.y0 + b.y1 + 2 * g_hud_oy) * 272 / R.h - (b.y1 - b.y0) / g_hud_divy) / 2;
+    }
+    for (int i = 0; i < 6; i++) {
+        const int x = (int16_t)v[i].xy, y = (int16_t)(v[i].xy >> 16);
+        const int nx = keep ? (x + g_hud_ox) * 480 / R.w : left + (x - b.x0) * num / (den * g_hud_divx);
+        const int ny = keep ? (y + g_hud_oy) * 272 / R.h : top + (y - b.y0) * num / (den * g_hud_divy);
+        v[i].xy = (uint32_t)(uint16_t)nx | (uint32_t)(uint16_t)ny << 16;
+    }
+}
+static void hud_layout(void)
+{
+    g_hud_ox = R.offx - R.x0; g_hud_oy = R.offy - R.y0;
+    g_hud_divx = R.w >= 640 ? 2 : 1; g_hud_divy = R.h >= 480 ? 2 : 1;
+    int n = hud_walk(hud_collect);
+    if (!n) return;
+    if (n > HUD_QUADS) n = HUD_QUADS;
+    for (int i = 1; i < n; i++) {
+        if (!g_hud_family[i]) continue;
+        for (int j = 0; j < i; j++) {
+            if (g_hud_family[i] != g_hud_family[j] || !hud_touch(&g_hud_box[i], &g_hud_box[j])) continue;
+            const int a = hud_root(i), b = hud_root(j);
+            if (a != b) g_hud_parent[a] = (uint16_t)b;
+        }
+    }
+    for (int i = 0; i < n; i++) {                              /* group bounds, at the roots */
+        HudBox *const r = &g_hud_box[hud_root(i)];
+        const HudBox b = g_hud_box[i];
+        if (b.x0 < r->x0) r->x0 = b.x0;
+        if (b.y0 < r->y0) r->y0 = b.y0;
+        if (b.x1 > r->x1) r->x1 = b.x1;
+        if (b.y1 > r->y1) r->y1 = b.y1;
+    }
+    hud_walk(hud_place);
+}
+
+/* switch between the game's mapping and PSP pixels */
+static void hud_mode(int on)
+{
+    static __typeof__(R) game;
+    static int active;
+    if (on == active) return;
+    active = on;
+    if (on) {
+        game = R;
+        R.x0 = R.y0 = R.offx = R.offy = 0; R.x1 = 479; R.y1 = 271; R.w = 480; R.h = 272;
+    } else R = game;
+    g_view_dirty = 1;
+}
+
 /* The executor keeps appending to its last run across fences, so remember how far this frame has been drawn. */
 static uint32_t g_run_next, g_verts_drawn;
 /* Opaque runs so far into the list, in order.  The queue is empty here, so the run list is stable. */
@@ -289,6 +444,7 @@ void gpu_ge_fence(void)
     const int perf_prev = perf_enter(PB_GE);
     for (uint32_t i = g_run_next; i < n; i++) {
         GmeRun r = s->runs[i];
+        if (r.key & GE_HUD) continue;                          /* drawn at present */
         if (r.first < g_verts_drawn) {
             const uint32_t done = g_verts_drawn - r.first;
             if (done >= r.count) continue;
@@ -337,7 +493,17 @@ void gpu_ge_present(void)
     gpu_ge_fence();
     GmeShared *const s = GME_SH;
     const int perf_semi = perf_enter(PB_GE);                 /* semi-transparent: in submission order, depth tested, no depth writes */
-    for (uint32_t i = 0; i < s->nsruns; i++) { const GmeRun r = s->sruns[i]; draw_run(&r, g_pool + GME_VERTS + r.first, 1); }
+    hud_layout();
+    for (uint32_t i = 0; i < s->nruns; i++) {
+        const GmeRun r = s->runs[i];
+        if (r.key & GE_HUD) { hud_mode(1); draw_run(&r, g_pool + r.first, 0); }
+    }
+    for (uint32_t i = 0; i < s->nsruns; i++) {
+        const GmeRun r = s->sruns[i];
+        hud_mode((r.key & GE_HUD) != 0);
+        draw_run(&r, g_pool + GME_VERTS + r.first, 1);
+    }
+    hud_mode(0);
     perf_leave(perf_semi);
     const uint32_t used = (s->nv + s->ns) * sizeof(GeVertex);
     if (s->dropped && !g_overflow_logged) { g_overflow_logged = 1; de_log("[ge] vertex pool or run list full: %u primitives dropped", (unsigned)s->dropped); }
@@ -365,7 +531,7 @@ static void *vram_at(uint32_t off) { return (void *)((uintptr_t)sceGeEdramGetAdd
 void *gpu_ge_overlay_vram(void) { return (void *)((uintptr_t)vram_at(OVERLAY_OFFSET) | 0x40000000u); }
 static void frame_copy(uint32_t from, uint32_t to)
 {
-    sceGuCopyImage(GU_PSM_8888, 0, 0, SCREEN_W, SCREEN_H, FRAME_STRIDE, vram_at(from), 0, 0, FRAME_STRIDE, vram_at(to));
+    sceGuCopyImage(GU_PSM_5551, 0, 0, SCREEN_W, SCREEN_H, FRAME_STRIDE, vram_at(from), 0, 0, FRAME_STRIDE, vram_at(to));
     sceGuTexSync();
 }
 void gpu_ge_overlay_begin(void)
@@ -380,13 +546,13 @@ void gpu_ge_overlay_begin(void)
 void gpu_ge_overlay_open(void)
 {
     sceGuStart(GU_DIRECT, g_list);
-    sceGuDrawBufferList(GU_PSM_8888, (void *)(uintptr_t)((uint32_t)g_draw_slot * FRAME_BYTES), FRAME_STRIDE);
+    sceGuDrawBufferList(GU_PSM_5551, (void *)(uintptr_t)((uint32_t)g_draw_slot * FRAME_BYTES), FRAME_STRIDE);
     frame_copy(KEEP_OFFSET, (uint32_t)g_draw_slot * FRAME_BYTES);
 }
 void gpu_ge_overlay_show(void)
 {
     sceGuFinish(); sceGuSync(0, 0);
-    sceDisplaySetFrameBuf(vram_at((uint32_t)g_draw_slot * FRAME_BYTES), FRAME_STRIDE, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
+    sceDisplaySetFrameBuf(vram_at((uint32_t)g_draw_slot * FRAME_BYTES), FRAME_STRIDE, PSP_DISPLAY_PIXEL_FORMAT_5551, PSP_DISPLAY_SETBUF_NEXTFRAME);
     g_draw_slot ^= 1;
 }
 void gpu_ge_overlay_end(void)

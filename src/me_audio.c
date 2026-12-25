@@ -5,6 +5,7 @@
 #include "me_audio.h"
 #include "gme.h"
 #include "de_log.h"
+#include "kernel_bridge.h"
 
 #define ME_EDRAM_SIZE 0x00200000u
 int kMeMalloc(unsigned int size);           /* kcall.prx: sceMeMalloc / sceMeFree, Sony's ME eDRAM heap */
@@ -71,9 +72,11 @@ int me_audio_start(const uint8_t *sprog, volatile uint16_t *shared, uint8_t *sta
     kCall(audio_clocks_on, CACHED_KERNEL_MASK);
     GME_SH->me_exited = 0;
     sceKernelDcacheWritebackInvalidateAll();
+    const int held = de_kernel_hold_pll(1);             /* a clock change while the task holds the ME would never return */
+    de_log("[me] PLL clock changes refused while the ME task runs: %08x", (unsigned)held);
     meEasyMistTrigger(&g_trigger);                      /* does not wait: the task loops until m->stop */
     for (int ms = 0; ms < 2000 && m->state != SND_ALIVE; ms++) sceKernelDelayThread(1000);
-    if (m->state != SND_ALIVE) { m->stop = 1; kCall(audio_clocks_off, CACHED_KERNEL_MASK); return -4; }
+    if (m->state != SND_ALIVE) { m->stop = 1; kCall(audio_clocks_off, CACHED_KERNEL_MASK); de_kernel_hold_pll(0); return -4; }
     g_running = 1;
 #if ME_QUIET_EDRAM
     de_log("[me] eDRAM block 0xBCC00000 +00/30/40: %08x %08x %08x -> %08x %08x %08x", (unsigned)m->quiet[0], (unsigned)m->quiet[1],
@@ -95,7 +98,7 @@ void me_audio_stop(int release)
     for (int ms = 0; ms < 100 && !ME_MAIL->stopped; ms++) sceKernelDelayThread(1000);
     const int stopped = ME_MAIL->stopped != 0;
     de_log("[me] stop: task %s", stopped ? "left its loop" : "DID NOT STOP");
-    if (stopped) meMistWait();
+    if (stopped) { meMistWait(); de_kernel_hold_pll(0); }
     de_log("[me] stop: restoring the audio clocks");
     kCall(audio_clocks_off, CACHED_KERNEL_MASK);
     if (stopped) { de_log("[me] stop: freeing eDRAM"); kMeFree(g_edram); }

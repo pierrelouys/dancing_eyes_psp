@@ -9,6 +9,7 @@ typedef int (*DeKernelParamFn)(void *);
 int de_kernel_install_error_handler(void *handler, void *user_regs);   /* sceKernelRegisterDefaultExceptionHandler via the SDK exception stub */
 int de_kernel_call(DeKernelFn fn);                    /* run fn with kernel privilege */
 int de_kernel_call_param(DeKernelParamFn fn, void *param);
+int de_kernel_hold_pll(int on);                        /* 1: refuse PLL clock changes (while the ME sound task runs), 0: allow */
 
 /* ---- game side ---- */
 int kernel_bridge_start(void);                        /* 0 = module loaded and started; <0 = failure (already logged) */

@@ -4,9 +4,7 @@
 #
 #   tools/psplink/run.sh               build, stage, launch
 #   tools/psplink/run.sh --build-only  build and stage only
-# Env: PROF_PSPLINK=0|1 psp-gprof build (default 1): press L+R to start a capture, L+R again to write it; the report appears in host0:/
-#      PROF_EXITS=0|1   with psp-gprof: track returns, so time goes to the running function and game code shows as prof_game_code (default 0)
-#      LOG_PSPLINK=0|1  all logging in this build (default 0)
+# Frame-rate build: always LOG=0 FPS=1 PROF=0; fps.txt appears in host0:/
 #   PSPDEV=/path/to/pspdev JOBS=4 PSPLINK_PORT=10000 USBHOSTFS_SUDO=auto
 #
 # The game reads danceyes.zip itself (src/rom.c) from the folder it was started from, which is host0:/ under PSPLINK.
@@ -24,7 +22,7 @@ SRC_DIR="$ROOT/src"
 ROM_ZIP="${DE_ROM:-$ROOT/rom/danceyes.zip}"
 APP_PRX="$TARGET.prx"
 APP_ELF="$TARGET.elf"
-PROF="${PROF_PSPLINK:-1}"
+PROF=0
 
 say()  { printf '\033[1;34m[psplink]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[warn]\033[0m %s\n' "$*" >&2; }
@@ -70,7 +68,7 @@ done
 [[ "$PROF" != 1 ]] || command -v psp-gprof >/dev/null 2>&1 || die "psp-gprof not found in PSPDEV/bin."
 
 say "Building $TARGET as a PRX with make (BUILD_PRX=1 is set in the Makefile)"
-make -C "$SRC_DIR" -j"$JOBS" BUILD_PRX=1 LOG="${LOG_PSPLINK:-0}" PROF="$PROF" PROF_EXITS="${PROF_EXITS:-0}" "$APP_PRX"
+make -C "$SRC_DIR" -j"$JOBS" BUILD_PRX=1 LOG=0 FPS=1 PROF=0 "$APP_PRX"
 if [[ "$PROF" == 1 ]]; then
   CHECK="$(cd "$SRC_DIR" && sh "$ROOT/tools/check_fast_objs.sh")"
   if grep -q FAIL <<<"$CHECK"; then die "$CHECK"; fi
@@ -230,6 +228,8 @@ done
 "$PSPSH" -p "$PORT" -e "cd host0:/" >/dev/null 2>&1 || warn "Could not set the PSPLINK working directory to host0:/."
 
 rm -f "$HOST_DIR/gmon.out" "$HOST_DIR/gmon.tmp"
+[[ ! -s "$HOST_DIR/fps.txt" ]] || mv "$HOST_DIR/fps.txt" "$HOST_DIR/fps_$(date +%H%M%S).txt"
+rm -f "$HOST_DIR/fps.txt"
 say "Loading Dancing Eyes through PSPLINK: host0:/$APP_PRX"
 LOAD_OUTPUT="$("$PSPSH" -p "$PORT" -e "ldstart host0:/$APP_PRX" 2>&1 || true)"
 printf '%s\n' "$LOAD_OUTPUT"
@@ -238,11 +238,10 @@ if grep -qiE '(^|[^[:alpha:]])(error|fail(ed|ure)?)([^[:alpha:]]|$)' <<<"$LOAD_O
   die "PSPLINK reported a module load failure. See the output above."
 fi
 
-say "Launched. Game log (host0:/de_log.txt) streams below; the PSPLINK shell is live under it."
+say "Launched. Frame rate (host0:/fps.txt) streams below, one line per 600 frames; the PSPLINK shell is live under it."
 say "Crash: psplink prints the exception here (EPC, registers). Resolve a module offset with tools/psplink/sym.sh <hexoffset>."
 say "Useful: help | thlist | modlist | exprint | exit (quits and stops usbhostfs_pc)"
-: > "$HOST_DIR/de_log.txt" 2>/dev/null || true
-tail -n +1 -F "$HOST_DIR/de_log.txt" 2>/dev/null &
+tail -n +1 -F "$HOST_DIR/fps.txt" 2>/dev/null &
 TAIL_PID=$!
 if [[ "$PROF" == 1 ]]; then
   say "gprof: press L+R in gameplay to start a capture, L+R again to write it."

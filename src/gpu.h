@@ -31,6 +31,7 @@ typedef struct { uint32_t uv, color, xy, z; } GeVertex;   /* GE layout: u | v<<1
 #define GE_MODE_SHIFT  5
 #define GE_PX_SHIFT    7
 #define GE_PY_SHIFT    11
+#define GE_HUD         0x2000u                              /* 2D element: drawn at whole-number scale (gpu_ge.c) */
 #define GE_NOZ         0x8000u                              /* no depth test or write (VRAM fills) */
 /* Depth value = the game's own layer key (table slot 0 = nearest), one per polygon: forced layers and per-object biases come out as on the
  * console.  Returned as a 16-bit 2D vertex z (depth - 32768); depth runs 65535 .. 15, never 0 (GU_GREATER would reject it). */
@@ -46,6 +47,20 @@ void gpu_link_two_slots(const uint32_t *p0, int32_t s0, const uint32_t *p1, int3
 void gpu_ge_set_background(uint32_t rgb);
 #define GE_CLUT_SHIFT  16                                   /* the packet's clut attribute */
 int  gpu_ge_init(void);
+/* Which 2D quads are UI or messages, told by their palette: every label, banner and the font has a 16-colour palette of its own in the
+ * column x = 640, rows 200..253 (the TIM bank of the flash ROM).  247 (namco logo) and 255 (title art) are pictures.  Returns 0 for
+ * anything else, otherwise a family: only quads of one family are scaled about a shared centre (gpu_ge.c). */
+static inline int gpu_ui_family(uint32_t key)
+{
+    const uint32_t clut = key >> GE_CLUT_SHIFT, row = (clut >> 6) & 1023u;
+    if (!(key & GE_TEXTURED) || ((key >> GE_MODE_SHIFT) & 3u) || (clut & 63u) != 640u / 16u) return 0;
+    if (row < 200u || row > 253u || row == 247u) return 0;
+    if (row == 201u || row == 202u) return 201;            /* in-game panel: labels, digits, rules */
+    if (row == 244u || row == 245u) return 244;            /* STAGE and its number */
+    if (row >= 204u && row <= 219u) return 204;            /* how-to-play box, its text and button pictures */
+    if (row == 220u || row == 221u || row == 228u) return 220;   /* bonus banners and their digits */
+    return (int)row;
+}
 extern int gpu_ge_linear;                                    /* 1 bilinear, 0 nearest; takes effect on the next list */
 void gpu_ge_set_area(int x0, int y0, int x1, int y1);
 void gpu_ge_set_offset(int x, int y);

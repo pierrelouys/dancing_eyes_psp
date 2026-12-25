@@ -5,6 +5,7 @@
 #include <pspsdk.h>
 #include <pspdebug.h>        /* PspDebugRegBlock / PspDebugErrorHandler types only: libpspdebug is NOT linked */
 #include <psputilsforkernel.h>
+#include <pspsysevent.h>
 #include "../kernel_bridge.h"
 
 PSP_MODULE_INFO("dekernel", 0x1006, 1, 1);
@@ -38,6 +39,25 @@ int de_kernel_call_param(DeKernelParamFn fn, void *param)
 {
     sceKernelIcacheInvalidateAll();
     return fn(param);
+}
+
+/* A PLL clock change (scePowerSetClockFrequency, from a plugin or anything else) sends the ME a command and waits for the answer with no
+ * timeout.  The sound task holds the ME until it is stopped, so the change is refused: power asks every system event handler first
+ * (0x01000000, "query") and a negative answer cancels it before the ME is touched.  The caller gets an error and carries on. */
+static int pll_query(int ev_id, char *ev_name, void *param, int *result)
+{
+    (void)ev_name; (void)param; (void)result;
+    return ev_id == 0x01000000 ? -1 : 0;
+}
+static PspSysEventHandler g_pll_hold = { .size = sizeof(PspSysEventHandler), .name = "de_pll_hold", .type_mask = 0x01000000, .handler = pll_query };
+static int g_pll_held;
+
+int de_kernel_hold_pll(int on)
+{
+    if (on == g_pll_held) return 0;
+    const int rc = on ? sceKernelRegisterSysEventHandler(&g_pll_hold) : sceKernelUnregisterSysEventHandler(&g_pll_hold);
+    if (rc >= 0) g_pll_held = on;
+    return rc;
 }
 
 int module_start(SceSize args, void *argp) { (void)args; (void)argp; return 0; }

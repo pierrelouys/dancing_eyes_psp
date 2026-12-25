@@ -6,9 +6,17 @@ This is not an emulator in the usual sense. The game's original MIPS R3000 code 
 and executed directly by the PSP's CPU. The arcade hardware around that code (GPU, GTE, BIOS, sound board, protection chip) is replaced by C code
 written for the PSP. No ROM data is in the program; you supply the ROM set. Only the **Japan** version is supported.
 
+## Screenshots
+
+| | |
+|---|---|
+| <img src="docs/img/20261225042831.png" width="400" alt="Military camouflage, shortly after first contact with a monkey."><br><em>Military camouflage, shortly after first contact with a monkey.</em> | <img src="docs/img/20261225051502.png" width="400" alt="Bespoke tailoring by primate. No refunds."><br><em>Bespoke tailoring by primate. No refunds.</em> |
+| <img src="docs/img/20261225051551.png" width="400" alt="Grobal Air Line: every expense spared on the spellchecker."><br><em>Grobal Air Line: every expense spared on the spellchecker.</em> | <img src="docs/img/20261225052129.png" width="400" alt="The cow has seen the poster and has some notes."><br><em>The cow has seen the poster and has some notes.</em> |
+| <img src="docs/img/20261225065011.png" width="400" alt="Two panels left. The monkey regrets nothing."><br><em>Two panels left. The monkey regrets nothing.</em> | <img src="docs/img/20261225065103.png" width="400" alt="Please remain seated while we investigate the cabin crew dress code."><br><em>Please remain seated while we investigate the cabin crew dress code.</em> |
+
 ## Status
 
-Runs on PSP hardware. No run is recorded for the sound limiter or the latest memory changes. PPSSPP is not verified.
+Runs on PSP hardware. No run is recorded for the latest memory changes. PPSSPP is not verified.
 
 ## Performance
 
@@ -153,11 +161,11 @@ Guest RAM (4 MB) lives inside the game thread's stack, because the game keeps it
 | **GE** | draws everything. Palettised 4/8-bit textures are sampled as they are, with their CLUTs; the four PlayStation blend modes map to GE blending; a 16-bit depth buffer stands in for the PlayStation's draw order; texture pages are assembled with GE block copies. Vertices are projected before they reach the GE, which only maps them to the screen |
 | **Media Engine** (second CPU) | runs the sound driver and mixer and writes the audio hardware itself; between samples it also transforms models and builds vertices |
 | Media Engine eDRAM | sound engine, scripts and wave cache (512 KB, or 384 / 256) |
-| VRAM | two 32-bit frame buffers, depth buffer, frozen frame and font for the pause menu |
+| VRAM | two 16-bit (5551) frame buffers, depth buffer, frozen frame and font for the pause menu |
 | Scratchpad | stands in for the arcade CPU's scratchpad and a few registers |
 | RTC, system font | the History page |
 
-The port does not change the CPU clock; it runs at whatever your firmware sets. Fitting a 640x240 picture to the 480x272 screen stretches the arcade's 4:3 image to widescreen.
+The port does not change the CPU clock; it runs at whatever your firmware sets. Fitting a 640x240 picture to the 480x272 screen stretches the arcade's 4:3 image to widescreen. 2D elements are the exception: they keep their screen positions but are drawn at half width and full height (every row; each column pair blended with BILINEAR, one column of each pair with NEAREST).
 
 ### PSP and PPSSPP
 
